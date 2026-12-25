@@ -1,0 +1,6 @@
+[workspace]
+members = ["kernel","crates/framebuffer","xtask"]
+default-members = ["crates/framebuffer"]
+resolver = "2"
+[profile.release]
+panic = "abort"
