@@ -1,0 +1,5 @@
+[package]
+name = "boot-log"
+version.workspace = true
+edition = "2021"
+publish = false

@@ -1,0 +1,76 @@
+extern crate std;
+use super::*;
+use std::vec;
+
+#[test]
+fn padded_last_pixel_and_clipping() {
+    for (format, expected) in [(Format::Bgr, [3, 2, 1]), (Format::Rgb, [1, 2, 3])] {
+        for step in [3, 4] {
+            let mut data = [0x77; 32];
+            let mut screen = Screen::new(&mut data, 2, 2, 3, step, format).unwrap();
+            screen.pixel(1, 1, [1, 2, 3]);
+            screen.pixel(2, 1, [4, 5, 6]);
+            screen.pixel(0, 2, [1; 3]);
+            screen.pixel(usize::MAX, usize::MAX, [0; 3]);
+            let mut want = [0x77; 32];
+            want[4 * step..4 * step + 3].copy_from_slice(&expected);
+            assert_eq!(data, want);
+        }
+    }
+}
+
+#[test]
+fn rejects_invalid_geometry() {
+    for (w, h, stride, step) in [
+        (0, 1, 1, 3),
+        (1, 0, 1, 3),
+        (2, 1, 1, 3),
+        (1, 1, 1, 2),
+        (1, 1, 1, 5),
+        (3, 1, 3, 3),
+        (1, 1, usize::MAX, 4),
+        (1, usize::MAX, 1, 3),
+    ] {
+        assert!(Screen::new(&mut [0; 8], w, h, stride, step, Format::Rgb).is_err());
+    }
+    assert!(Screen::new(&mut [0; 4], 1, 1, 1, 4, Format::Unsupported).is_err());
+}
+
+#[test]
+fn complete_frames_respect_padding_and_reserved_byte() {
+    for (w, h) in [(360, 180), (640, 480), (801, 601), (1280, 720), (1024, 768)] {
+        let pitch = (w + 2) * 4;
+        let mut buf = vec![0xcc; pitch * h];
+        Screen::new(&mut buf, w, h, w + 2, 4, Format::Bgr)
+            .unwrap()
+            .splash("0.1.0")
+            .unwrap();
+        for row in buf.chunks_exact(pitch) {
+            assert_eq!(&row[w * 4..], &[0xcc; 8]);
+            assert!(row[..w * 4]
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|p| p[3] == 0xcc && p[..3] != [0xcc; 3]));
+        }
+        for rgb in [[202, 228, 141], [255, 248, 237], [246, 164, 124]] {
+            assert!(buf.as_chunks::<4>().0.iter().any(|p| p[..3] == rgb));
+        }
+    }
+}
+
+#[test]
+fn errors_before_painting() {
+    let mut buf = vec![0; 360 * 180 * 3];
+    for (w, h, version) in [
+        (359, 180, "0.1.0"),
+        (360, 179, "0.1.0"),
+        (360, 180, "a version too long to fit in the fixed storage"),
+    ] {
+        assert!(Screen::new(&mut buf, w, h, w, 3, Format::Rgb)
+            .unwrap()
+            .splash(version)
+            .is_err());
+    }
+    assert!(buf.iter().all(|&b| b == 0));
+}

@@ -1,38 +1,37 @@
-# Offline orchestration tests. No executable downloads, package installs or real guest runs.
-$ErrorActionPreference='Stop'
-$folder=Join-Path ([IO.Path]::GetTempPath()) ('Aether fixture '+[guid]::NewGuid())
-New-Item -ItemType Directory -Path $folder | Out-Null
-Copy-Item -LiteralPath "$PSScriptRoot/../setup.ps1" -Destination $folder
-@'
-param($task)
-$global:events.Add("dev $task")
-if($task -eq $global:reject){throw "simulated failure at $task"}
-'@ | Set-Content (Join-Path $folder 'dev.ps1')
-function rustup.exe {
-    $global:LASTEXITCODE=0
-    $global:events.Add("rustup $args")
-    if($args[0] -eq 'toolchain' -and $args[1] -eq 'list' -and $global:installed){'nightly-x86_64-pc-windows-gnu'}
-    if($args[1] -eq 'install' -and $args[6] -ne 'rust-src,llvm-tools-preview,rustfmt,clippy'){throw "unexpected component argument: $args"}
+# Exercise orchestration in an isolated directory with no downloads or VM launches.
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+$folder = Join-Path $root "target\setup fixture $PID"
+New-Item -ItemType Directory -Path "$folder\scripts" -Force | Out-Null
+Copy-Item -LiteralPath "$root\setup.ps1","$root\rust-toolchain.toml" -Destination $folder
+Copy-Item -LiteralPath "$root\scripts\environment.ps1" -Destination "$folder\scripts"
+@(
+    'function Install-AetherRust { $events.Add("rust"); if ($reject -eq "rust") { throw "simulated rust" } }'
+    'function Install-AetherQemu { $events.Add("qemu"); if ($reject -eq "qemu") { throw "simulated qemu" } }'
+) | Set-Content -LiteralPath "$folder\scripts\install.ps1"
+@(
+    'param($task)'
+    '$events.Add($task)'
+    'if ($task -eq $reject) { throw "simulated $task" }'
+) | Set-Content -LiteralPath "$folder\dev.ps1"
+$before = @($PWD.Path,$env:Path,$env:RUSTUP_HOME,$env:CARGO_HOME,$env:RUSTUP_TOOLCHAIN,$env:CARGO_TARGET_DIR,$env:CARGO_PROFILE_RELEASE_TRIM_PATHS) -join '|'
+foreach ($reject in 'headless','window','rust','qemu','test','smoke') {
+    $events = [Collections.Generic.List[string]]::new()
+    try {
+        & "$folder\setup.ps1" -Headless:($reject -eq 'headless')
+        if ($reject -notin 'headless','window') { throw "setup ignored $reject" }
+    } catch {
+        if ($_.Exception.Message -notlike "*simulated $reject*") { throw }
+    }
+    $expected = switch ($reject) {
+        'headless' { 'rust qemu test smoke' }
+        'window'   { 'rust qemu test smoke launch' }
+        'test'     { 'rust qemu test' }
+        'smoke'    { 'rust qemu test smoke' }
+        default    { 'rust qemu' }
+    }
+    if (($events -join ' ') -ne $expected) { throw "unexpected setup order for $reject ($events)" }
+    $after = @($PWD.Path,$env:Path,$env:RUSTUP_HOME,$env:CARGO_HOME,$env:RUSTUP_TOOLCHAIN,$env:CARGO_TARGET_DIR,$env:CARGO_PROFILE_RELEASE_TRIM_PATHS) -join '|'
+    if ($before -ne $after) { throw 'setup changed the calling shell' }
 }
-function Get-Command {
-    param($Name,$ErrorAction)
-    if ($Name -eq 'qemu-system-x86_64.exe'){return @{Source=(Join-Path $folder 'fake-qemu.ps1')}}
-    if ($Name -eq 'rustup.exe'){return @{Source='rustup.exe'}}
-    throw "unexpected command lookup $Name"
-}
-'$global:LASTEXITCODE=0' | Set-Content (Join-Path $folder 'fake-qemu.ps1')
-$global:events=[Collections.Generic.List[string]]::new()
-$global:installed=$false
-$global:reject='none'
-& (Join-Path $folder setup.ps1) -Headless
-if(($events -join '|') -notlike '*dev check*rustup toolchain install*dev test|dev build|dev smoke'){throw "bad first run: $events"}
-$events.Clear()
-$global:installed=$true
-& (Join-Path $folder setup.ps1)
-if(($events -join '|') -notlike '*rustup component add*rustup target add*dev test|dev build|dev smoke|dev run'){throw 'bad repeat run'}
-$events.Clear()
-$global:reject='build'
-try{& (Join-Path $folder setup.ps1);throw 'did not stop'}catch{if($_.Exception.Message -notlike '*simulated failure at build*'){throw}}
-if($events.Contains('dev smoke') -or $events.Contains('dev run')){throw 'started guest with bad build'}
-'PASS: three simulated setup flows. No installation or boot attempted.'
-
+'PASS 6 setup simulations, including failure paths and environment restoration.'

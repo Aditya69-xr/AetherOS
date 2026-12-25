@@ -1,9 +1,47 @@
-use std::path::Path;
-fn main() {
-    let elf = Path::new("target/x86_64-unknown-none/release/kernel");
-    assert!(elf.is_file(), "Build the kernel first");
-    std::fs::create_dir_all("target/aether").unwrap();
-    bootloader::BiosBoot::new(elf)
-        .create_disk_image(Path::new("target/aether/aether.img"))
-        .expect("BIOS image creation failed");
+#![forbid(unsafe_code)]
+mod image;
+mod monitor;
+mod vm;
+
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+
+fn main() -> Result<()> {
+    let mut args = std::env::args_os().skip(1);
+    let task = args.next().unwrap_or_else(|| "build".into());
+    if task == "build" {
+        return image::build();
+    }
+    let qemu = args.next().ok_or("expected path to QEMU")?;
+    let seconds = args
+        .next()
+        .ok_or("expected boot timeout")?
+        .to_string_lossy()
+        .parse::<u64>()?;
+    if !(1..=600).contains(&seconds) {
+        return Err("boot timeout must be 1..600 seconds".into());
+    }
+    let timeout = std::time::Duration::from_secs(seconds);
+    match task.to_str() {
+        Some("run") => vm::run(&qemu),
+        Some("smoke") => {
+            for n in 1..=2 {
+                println!("Cold boot {n}");
+                vm::check(&qemu, timeout, None)?;
+            }
+            Ok(())
+        }
+        Some("capture") => vm::check(&qemu, timeout, Some(0)),
+        Some("soak") => {
+            let hold = args
+                .next()
+                .ok_or("expected duration")?
+                .to_string_lossy()
+                .parse::<u64>()?;
+            if !(1..=7200).contains(&hold) {
+                return Err("soak duration must be 1..7200 seconds".into());
+            }
+            vm::check(&qemu, timeout, Some(hold))
+        }
+        _ => Err("expected build, run, smoke, capture or soak".into()),
+    }
 }

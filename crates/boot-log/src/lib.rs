@@ -1,0 +1,106 @@
+#![forbid(unsafe_code)]
+
+/// Only a single, complete M1 boot is accepted. Unfinished writes are pending.
+/// Serial logging by the loader is disabled, so a prefix or second boot is a fault.
+pub fn inspect(text: &str) -> Result<Option<(usize, usize)>, &'static str> {
+    let lower = text.to_ascii_lowercase();
+    if lower.contains("panic") || lower.contains("aether_fail") {
+        return Err("guest reported a failure");
+    }
+    if text.len() > 256 || !text.is_ascii() {
+        return Err("unexpected serial output");
+    }
+    let mut lines = text.split_inclusive('\n');
+    let mut next = || {
+        lines
+            .next()
+            .and_then(|s| s.strip_suffix('\n'))
+            .map(|s| s.strip_suffix('\r').unwrap_or(s))
+    };
+    for marker in ["BOOT_ENTRY", "SERIAL_OK"] {
+        match next() {
+            None => return Ok(None),
+            Some(line) if line == marker => (),
+            _ => return Err("unexpected boot marker"),
+        }
+    }
+    let Some(frame) = next() else {
+        return Ok(None);
+    };
+    let (w, h) = frame
+        .strip_prefix("FRAMEBUFFER_OK ")
+        .and_then(|s| s.split_once('x'))
+        .ok_or("invalid framebuffer marker")?;
+    let dims = (dimension(w)?, dimension(h)?);
+    match next() {
+        None => Ok(None),
+        Some("AETHER_READY") if lines.next().is_none() => Ok(Some(dims)),
+        _ => Err("unexpected data at READY"),
+    }
+}
+
+fn dimension(s: &str) -> Result<usize, &'static str> {
+    if !s.starts_with('0') && s.bytes().all(|c| c.is_ascii_digit()) {
+        if let Ok(n @ 1..=16384) = s.parse() {
+            return Ok(n);
+        }
+    }
+    Err("invalid display dimensions")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const GOOD: &str = "BOOT_ENTRY\nSERIAL_OK\nFRAMEBUFFER_OK 1024x768\nAETHER_READY\n";
+
+    #[test]
+    fn accepts_only_complete_records() {
+        for text in [GOOD.to_owned(), GOOD.replace('\n', "\r\n")] {
+            for i in 0..text.len() {
+                assert_eq!(inspect(&text[..i]), Ok(None));
+            }
+            assert_eq!(inspect(&text), Ok(Some((1024, 768))));
+        }
+    }
+
+    #[test]
+    fn rejects_malformed_dimensions() {
+        for bad in [
+            "0x0",
+            "-1x3",
+            "3x+3",
+            "1X2",
+            "01x3",
+            "1x",
+            "x1",
+            "1x1x1",
+            "1x99999999999999999999999",
+            "1x16385",
+        ] {
+            assert!(inspect(&GOOD.replace("1024x768", bad)).is_err());
+        }
+    }
+
+    #[test]
+    fn rejects_wrong_order_duplicate_or_contaminated_log() {
+        for text in [
+            GOOD.replace("SERIAL_OK\n", ""),
+            GOOD.replace("BOOT_ENTRY", "boot_entry"),
+            GOOD.repeat(2),
+            format!("garbage\n{GOOD}"),
+            format!("{GOOD}B"),
+            "AETHER_READY\n".into(),
+            GOOD.replace("SERIAL_OK", "AETHER_READY"),
+        ] {
+            assert!(inspect(&text).is_err());
+        }
+    }
+
+    #[test]
+    fn rejects_early_and_late_failures() {
+        for failure in ["AETHER_FAIL", "Panic", "kernel panic"] {
+            assert!(inspect(failure).is_err());
+            assert!(inspect(&format!("{GOOD}{failure}")).is_err());
+        }
+    }
+}

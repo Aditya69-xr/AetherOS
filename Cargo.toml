@@ -1,6 +1,10 @@
 [workspace]
-members = ["kernel","crates/framebuffer","xtask"]
-default-members = ["crates/framebuffer"]
+members = ["kernel", "crates/framebuffer", "crates/boot-log", "xtask"]
+default-members = ["crates/framebuffer", "crates/boot-log"]
 resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+
 [profile.release]
 panic = "abort"
