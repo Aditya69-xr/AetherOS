@@ -57,6 +57,14 @@ Release path trimming removed absolute checkout paths from the BIOS stages. A se
 | Kernel ELF | 21,136 | `68138fe0f30f6c94a7522d9ae33d1aef68aa576f35c5445144e3cdfa34342ab4` |
 | BIOS image | 2,589,696 | `2a18e79f487164c55523041e0d24b8ee5a73de6edaafd93dd3f08b1882e453a5` |
 
+### Repeated boots and idle checks
+
+Twenty separate launches of the release image, spaced two minutes apart, reached READY and passed the CPU and full-screen checks. The median was 784.5 ms, the mean was 812.6 ms and the range was 768 to 1,389 ms. Each PNG had the same SHA-256. The included `evidence/boots/timings.csv` pairs measurements with the guest logs. These are host-observed timings for this machine, with other tests running concurrently.
+
+The release image also completed a 45-minute idle verification. The log stayed unchanged, periodic register checks showed HLT set and IF clear, and both 921,600-pixel captures matched. See `evidence/idle` in the ZIP for the before and after PNGs, the serial log, the verification output and UTC start and end times.
+
+An earlier build before release path trimming also passed 20 launches and a 52-minute idle check. Those runs are separate from the release sample above. The source archive was extracted into a new path containing spaces and rebuilt offline using cached tools and downloaded dependencies. The guest image matched the release SHA-256. The extracted source passed setup, lint, two smoke boots and full-frame capture.
+
 ### Failure checks
 
 Host tests passed for framebuffer drawing, serial validation and invalid monitor frames. Six setup simulations checked sequencing, failure handling and shell restoration. Formatting and Clippy passed for host and guest. See [testing.md](testing.md) for the individual checks.

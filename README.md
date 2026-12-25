@@ -2,7 +2,7 @@
 
 Double-click **Run-Aether.cmd** to open the current build on Windows. A normal QEMU window should show the Aether mark, kernel version, actual screen dimensions and **READY**. You can resize, minimise and close it. The first launch on a new checkout runs setup.
 
-**What READY means**  
+## What READY means
 The Rust kernel has taken control, initialised serial output, validated its display, drawn the frame and entered idle. The still screen is intentional. M1 has no keyboard or mouse input, desktop apps, file saving or network. Closing QEMU ends the guest. Your Windows installation remains the host.
 
 The v3 HTML file is a design reference for future workspaces. The window launched above boots the x86-64 image from `target\aether\aether.img`. The VM has one virtual CPU and 256 MiB RAM. BIOS, software emulation and a disposable snapshot allow testing without changing boot settings.
@@ -32,6 +32,16 @@ Set-Location -LiteralPath 'C:\workspace\AetherOS'
 | `.\dev.ps1 soak -DurationSeconds 60` | Check the idle guest for a chosen interval, with before and after captures |
 
 The pinned GNU toolchain, Cargo cache and extracted QEMU live under `.tools`. The scripts restore the caller's environment on exit. Run them directly instead of invoking unconfigured rustup proxies in this directory. The `rust-toolchain.toml` pin also applies to a manual `cargo` invocation, which can install Rust in the caller's own rustup home.
+
+## Using the M1 backup
+
+Extract the ZIP before opening the project. The backup includes the verified guest image, source, SHA-256 list and an evidence folder with serial logs, timing samples, test results and real guest captures. Rust and QEMU binaries stay out of the archive. On this laptop, the already configured checkout is the fastest way to run Aether.
+
+To boot the packaged image directly on another Windows machine with QEMU on PATH, open PowerShell in the extracted AetherOS folder and run the command below. This uses the included disk in snapshot mode and sends COM1 to the terminal. Close the QEMU window to stop it.
+
+```powershell
+qemu-system-x86_64.exe -machine pc -accel tcg -smp 1 -m 256M -vga std -nic none -no-reboot -no-shutdown -monitor none -serial stdio -drive 'file=target/aether/aether.img,format=raw,if=ide,snapshot=on'
+```
 
 ## Find your way around
 
