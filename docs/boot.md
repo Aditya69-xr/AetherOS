@@ -1,11 +1,76 @@
-# M0 and M1 status
+# M0 and M1 boot record
 
-Windows AMD64, PowerShell 7.7.0. Rustup proxies exist. The default Rustup directory returned access denied. A separate project-local probe found no nightly toolchain. The Rust download host failed DNS resolution. QEMU was absent from PATH and the standard Program Files directory. link.exe was absent from PATH. Check again in a regular host shell before installing anything.
+## Verified on 25 December 2026
 
-Synthetic serial tests passed, including rejection of malformed resolutions, omitted markers and a failure after READY. Rust tests, host image builder, real guest boot and the desktop window have not been verified. No Rust build passed here. Replace these notes with current evidence when available.
+The kernel reached READY in a real QEMU window and in two separate headless boots. Close the window to exit. There is no desktop or input handling in this milestone. The image is for a QEMU virtual machine only.
 
-## Setup retry
+```powershell
+Set-Location -LiteralPath 'C:\workspace\AetherOS'
+.\setup.ps1 -Headless
+.\dev.ps1 lint
+.\dev.ps1 capture
+.\dev.ps1 launch
+```
 
-The user authorised installing all necessary build dependencies. Both MSVC and GNU Rustup download attempts failed to resolve static.rust-lang.org in this session. The WinGet launcher could not run, so no QEMU package was installed. The IDE command exited successfully but no acknowledgement file appeared. No compiler or QEMU boot was verified.
+### Guest evidence
 
-The project now has an automated setup and boot path. Run Build-Aether.cmd on Windows with network access. Seven log parser fixtures and three simulated installer flows passed. The tests do not represent Rust execution or hardware checks.
+The final offline Windows PowerShell setup run produced these two independent COM1 files in `target\aether`. Both contained exactly the four lines below.
+
+| Log | Host launch to READY |
+| --- | ---: |
+| `smoke-1798199483865341400-27328.log` | 793 ms |
+| `smoke-1798199485068024000-27328.log` | 766 ms |
+
+```text
+BOOT_ENTRY
+SERIAL_OK
+FRAMEBUFFER_OK 1280x720
+AETHER_READY
+```
+
+The image builder requests 1024×768. BIOS stage 2 in the pinned release selects a VESA mode with a built-in ceiling of 1280×720. The actual guest reports and renders 1280×720. The capture check verified all 921,600 RGB pixels and observed HLT set with the interrupt flag clear. The PNG came from QEMU's monitor.
+
+The double-click launcher produced a responsive `QEMU (Aether OS)` GTK window, a fresh `run-1798199510923717200-15044.log` with READY and exit status 0 when closed. No change was made to the laptop boot configuration.
+
+### Host and build
+
+| Item | Observed |
+| --- | --- |
+| Host | Windows AMD64, PowerShell 7.7.0 and Windows PowerShell 5.1 |
+| Rustup | 1.29.3, project-local rustup and Cargo homes |
+| Rust toolchain | `nightly-2026-12-25-x86_64-pc-windows-gnu` |
+| rustc | 1.103.0-nightly, 33686a574 dated 24 December 2026 |
+| Cargo | 1.103.0-nightly, 09f5d233d dated 22 December 2026 |
+| Targets | `x86_64-pc-windows-gnu` and `x86_64-unknown-none` |
+| Link and build tools | LLD 23.1.8, Rust MinGW linker, LLVM dlltool mode, rust-src, LLVM tools, rustfmt and Clippy. MSVC link.exe was absent. |
+| BIOS loader and API | rust-osdev 0.11.17, BIOS feature only |
+| QEMU | 11.2.0, Windows x64 package dated 18 December 2026 |
+| Display backends reported | none, gtk, sdl, egl-headless, curses, spice-app, dbus |
+| Guest | pc, TCG, one CPU, 256 MiB RAM, standard VGA, disposable IDE snapshot, no network |
+
+Rust downloads worked in this session. The original Windows GNU build could not find dlltool. The bundled GNU copy then failed to spawn its assembler. Setup now exposes LLVM's existing dlltool mode from the pinned toolchain. Extracting the SHA-256-checked QEMU package under `.tools` avoided a system installation. Both cached setup and a clean installation with no existing Rust proxy on the test PATH succeeded. The clean test reused the verified QEMU installer file and extracted its own QEMU.
+
+Release path trimming removed absolute checkout paths from the BIOS stages. A second source directory containing spaces produced the same kernel and full disk image hashes on this host.
+
+| Artifact | Bytes | SHA-256 |
+| --- | ---: | --- |
+| Kernel ELF | 21,136 | `68138fe0f30f6c94a7522d9ae33d1aef68aa576f35c5445144e3cdfa34342ab4` |
+| BIOS image | 2,589,696 | `2a18e79f487164c55523041e0d24b8ee5a73de6edaafd93dd3f08b1882e453a5` |
+
+### Failure checks
+
+Host tests passed for framebuffer drawing, serial validation and invalid monitor frames. Six setup simulations checked sequencing, failure handling and shell restoration. Formatting and Clippy passed for host and guest. See [testing.md](testing.md) for the individual checks.
+
+Three additional checks ran in disposable directories during development. Removing the test image produced an early exit. A zero-filled test image timed out after two seconds. A copy of the guest with a deliberate panic after serial initialisation reported `AETHER_FAIL panic` and omitted READY. The runner returned exit code 1 in each case. No fault injection is present in the release source.
+
+### Troubleshooting
+
+| Symptom | Action |
+| --- | --- |
+| READY stays on the screen | Expected. The vCPU is halted. Close QEMU when finished. |
+| Missing Rust, target or LLVM dlltool | Run `.\dev.ps1 doctor` followed by `.\setup.ps1 -Headless`. Keep the local toolchain together. |
+| Initial download fails | Check HTTPS access to static.rust-lang.org, index.crates.io, static.crates.io and qemu.weilnetz.de. Retry setup when online. |
+| Package hash mismatch | Stop and compare the pinned installer with its publisher or WinGet manifest. Do not bypass the check. |
+| Boot times out | Read the new COM1 log and QEMU console error. Confirm BIOS files exist in the emulator's share folder. Retry `.\dev.ps1 smoke -TimeoutSeconds 90` on a slow host. |
+| No window backend | Check `.\dev.ps1 doctor` for GTK or SDL. Headless smoke tests can still run. |
+| Build cannot replace an open image or executable | Close the previous Aether guest. Retry the build and check the printed exit status. |

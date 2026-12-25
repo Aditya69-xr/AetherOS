@@ -1,3 +1,39 @@
+# Aether architecture
+
+## M1 implementation
+
+```text
+Windows host                       QEMU PC guest
+------------                       -------------
+dev.ps1
+  |-- cargo (bare metal)
+  |     kernel ELF ----.
+  |-- cargo (host)     |
+  |     xtask <--------'
+  |       |
+  |       +--> aether.img -------> SeaBIOS + virtual IDE snapshot
+  |                                  |
+  |                               Rust BIOS stages
+  |                                  |
+  |                               BootInfo + ELF entry
+  |                                  |
+  |                               mask IRQs, initialise COM1
+  |                                  |
+  |                               validate framebuffer
+  |                                  |
+  |                               draw Aether --> virtual VGA
+  |                                  |
+  |-- boot-log <---- serial file -- READY, then CLI + HLT
+  |
+  '-- capture only <---- QMP pipe -- monitor reads VGA and CPU
+```
+
+`kernel/src/arch/x86_64` owns all handwritten assembly, including bounded COM1 polling and the idle policy. `kernel/src/main.rs` takes the exclusive bootloader-provided framebuffer borrow, maps the colour format and reports failures. `crates/framebuffer` is safe, allocation-free Rust. It checks the pitch and total extent before any pixel write. The same crate runs on byte arrays during host tests.
+
+`xtask` is a native Windows executable. It builds a BIOS image with the matching rust-osdev bootloader, starts QEMU using separate arguments and validates fresh evidence. The image path is fixed relative to the repository. No shared folder, host block device, network or hardware passthrough is configured.
+
+Everything below is a roadmap. The M1 guest has no task scheduler, heap or userspace.
+
 ## Architecture beyond M1
 
 Adopt a modular monolithic kernel for the first usable version. Start with drivers compiled into the kernel and explicit internal interfaces. Once processes and IPC work, move policy, the compositor and applications into user space. Do not describe this design as a microkernel. Keep application failures out of kernel privilege wherever possible.
@@ -34,4 +70,3 @@ Adopt a modular monolithic kernel for the first usable version. Start with drive
 - Confine unsafe code to narrow, reviewed modules. Explain safety invariants beside each block. Deny unsafe operations in unsafe functions unless scoped explicitly. Never trust a device length, filesystem entry or client surface size.
 - Test recovery on disposable images only. Keep the boot image replaceable and the data image separate. Start with a deliberately limited file format, version records and a documented recovery path. System updates must not overwrite the only working image.
 - Run deterministic host tests first, then emulator integration tests. Publish measured boot times, memory usage, frame times and supported devices. Never invent a comparison against Windows or Linux.
-

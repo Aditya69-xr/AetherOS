@@ -1,13 +1,40 @@
-## M1 | First real kernel boot
+# How to verify Aether M1
 
-Boot sequence: virtual BIOS → Rust bootloader → ELF entry with BootInfo → serial output → validated framebuffer → text and colour bars → idle.
+From PowerShell in the repository root, run `.\setup.ps1 -Headless` first. The command fails if setup, tests, either build stage or a guest boot fails. It never opens a GUI with `-Headless`. Run `.\dev.ps1 lint` and `.\dev.ps1 capture` for the other checks.
 
-- Enter using bootloader_api::entry_point! and the matching BootInfo contract. Use panic abort. No heap, filesystem, networking, multitasking or enabled hardware interrupts required. Initialise COM1 early, bounded waits only. A panic must use a minimal non-recursive logger and halt. Never wait forever on a held print lock.
-- Require a usable framebuffer. Check width, height, row stride in pixels, bytes per pixel, actual buffer length and pixel format. Use checked arithmetic throughout. Handle RGB and BGR explicitly. Handle unsupported modes with a clear serial error. Never assume contiguous rows or hard-code one resolution. Never alias a mutable framebuffer.
-- Draw a dark navy background, a short mint line, white bitmap text reading AETHER OS, then kernel version, actual resolution and a short status line. The first frame must be drawn by the guest. Display only measurements actually obtained. End in an idle halt loop with an explicit interrupt policy.
-- Emit these serial lines from the guest only, in order. Log BOOT_ENTRY, SERIAL_OK, FRAMEBUFFER_OK with dimensions, then AETHER_READY after rendering. On failure print AETHER_FAIL with a reason and omit READY.
-- Use QEMU with -machine pc -accel tcg -smp 1 -m 256M -vga std -nic none -no-reboot -no-shutdown -monitor none and a generated -drive file=...,format=raw,if=ide in ephemeral snapshot mode. Send serial to a fresh local log file. Confirm the actual display backends with -display help. Choose an available graphical backend for run. Support a normal resizable window, never force fullscreen. Request 1024 by 768 where supported but accept the mode provided. Use -display none for smoke, keeping VGA enabled. Never mix serial debug output and monitor commands.
-- Smoke must start a new guest, check fresh serial markers in sequence with a configurable timeout, reject any panic, handle premature exits and stop only its own QEMU process. Nonzero exit on errors. Repeat a cold boot twice. No green result based only on an image file existing. If available, capture a real guest screenshot using a separate, local monitor in a test-only mode.
-- Host tests must cover nontrivial stride, BGR vs RGB, last valid pixel, undersized buffers, overflow, clipping, unsupported formats and a panic or missing READY log. Keep core routines testable against ordinary byte buffers. Test builds in a directory with spaces. Run formatting and lint checks for appropriate targets.
-- Finish with exact run commands, test results, actual changed files, serial evidence, unresolved problems and the next smallest step. Stop after M1. Do not begin implementing the later roadmap automatically.
+## Test boundaries
 
+| Check | What must hold |
+| --- | --- |
+| `boot-log` | Only one complete, ordered transcript, LF or CRLF, with valid dimensions. Reject wrong case, duplicate or skipped lines, trailing output and panic or failure messages. An incomplete write stays pending. |
+| `framebuffer` | RGB and BGR, three and four bytes per pixel, the last pixel, clipped coordinates, unsupported formats, pitch and length overflow, padding, unused fourth bytes, small modes and long versions. Render 360×180, 640×480, 801×601, 1024×768 and 1280×720 into ordinary buffers. |
+| `xtask` | A black, truncated or incorrectly sized monitor dump must fail verification. |
+| `tests/setup.ps1` | Simulate headless, windowed and four failed setup paths in a space-containing directory. Check command order and caller environment restoration. No real installations or boots in these fixtures. |
+| `smoke` | Launch two fresh QEMU processes in sequence. Give each a new, exclusively created COM1 log. Poll at 25 ms intervals and check again 400 ms after READY. Reject early exits or timeout. The runner stops only the child it spawned. |
+| `capture` | Read CPU state and a PPM scanout from QEMU over a private standard I/O pipe. Check that the VM is running with the vCPU halted and IF clear. Compare the scanout with the expected RGB frame and save a separate PNG directly from QEMU. |
+| `soak` | Repeat serial checks every second, inspect CPU state about once per minute and verify the entire scanout at both ends. Accept 1 to 7,200 seconds. |
+
+The host renders reference pixels in memory using the same drawing library as the guest. A match checks the guest's framebuffer wiring and the actual output of the emulated VGA adapter. A shared layout bug could still match, so review the captured PNG too. No host image is substituted for a guest screenshot.
+
+## Reading the evidence
+
+The normal profile uses `-monitor none`. The capture and soak profiles add only `-qmp stdio` on private pipes. Serial output is always a separate `target\aether\*.log` file. A valid M1 log has four lines and a final newline.
+
+```text
+BOOT_ENTRY
+SERIAL_OK
+FRAMEBUFFER_OK 1280x720
+AETHER_READY
+```
+
+The dimensions above are from the verified machine. Other valid modes are allowed. The launch-to-READY measurement starts before spawning QEMU and ends when the host first reads the full marker. It includes emulator startup, BIOS, loader, guest and polling latency. It excludes compilation, the 400 ms settling interval and screen capture.
+
+## Recheck a source change
+
+1. Run `.\dev.ps1 test` and `.\dev.ps1 lint`.
+2. Run `.\dev.ps1 smoke`. Inspect the two filenames printed in that run.
+3. Run `.\dev.ps1 capture`. Open the new PNG and check the version, mode, text and colour order.
+4. Run `.\dev.ps1 launch` to check the window. Close the QEMU window to return to the terminal.
+5. For a longer check, use `.\dev.ps1 soak -DurationSeconds 2700`.
+
+Never reuse an old READY log to approve a new build. Never replace the generated virtual disk argument with a device path.

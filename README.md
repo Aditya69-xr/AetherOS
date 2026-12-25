@@ -1,31 +1,46 @@
-# Aether OS | Rust first boot
+# Aether OS · first boot
 
-Open this folder in Antigravity. On the original Windows machine double-click Start-Antigravity.cmd to request a new IDE agent session with the brief. If you use the separate desktop app, open this folder and paste the instruction in HANDOFF.txt. The CLI returning 0 does not verify an agent reply. Avoid starting two agents on the same files.
+Double-click **Run-Aether.cmd** to open the current build on Windows. A normal QEMU window should show the Aether mark, kernel version, actual screen dimensions and **READY**. You can resize, minimise and close it. The first launch on a new checkout runs setup.
 
-## Current scope
+**What READY means**  
+The Rust kernel has taken control, initialised serial output, validated its display, drawn the frame and entered idle. The still screen is intentional. M1 has no keyboard or mouse input, desktop apps, file saving or network. Closing QEMU ends the guest. Your Windows installation remains the host.
 
-The architecture and desktop requirements live in Aether_Antigravity_v3.md. Aether_Desktop_v3.html is a browser mockup only. The actual guest sources are kernel/src/main.rs and crates/framebuffer/src/lib.rs. BIOS image creation lives in xtask. The first boot is stateless and halts after painting a status screen. The virtual disk is a project file. Do not point the launcher at a physical disk.
+The v3 HTML file is a design reference for future workspaces. The window launched above boots the x86-64 image from `target\aether\aether.img`. The VM has one virtual CPU and 256 MiB RAM. BIOS, software emulation and a disposable snapshot allow testing without changing boot settings.
 
-## Windows development
+## Build from source
 
-Build-Aether.cmd starts setup.ps1. It installs missing dependencies, builds, checks two separate headless QEMU boots and opens the virtual display only after both pass. Windows may require elevation for QEMU. No global toolchain override is set. Rustup installations use a local .tools folder and the GNU host target to avoid requiring Visual Studio. Both host and guest still need access to the relevant package downloads during initial setup.
+Use a writable folder on 64-bit Windows with PowerShell 5.1 or later, curl and 7-Zip. An existing QEMU installation can replace the need for 7-Zip. Setup downloads missing components on first use. Allow several GB of free space for the local tools and build cache. Keep the extracted files together.
 
-    ./setup.ps1 -Headless
+```powershell
+Set-Location -LiteralPath 'C:\workspace\AetherOS'
+.\dev.ps1 doctor
+.\setup.ps1 -Headless
+.\dev.ps1 launch
+```
 
-After setup the individual commands are available from PowerShell.
+**Build-Aether.cmd** runs setup, tests and two independent boots before opening the window. **Run-Aether.cmd** reuses an existing image. Use `.\dev.ps1 run` after editing code to rebuild before opening the VM.
 
-    ./dev.ps1 doctor
-    ./dev.ps1 check
+| Command | What it does |
+| --- | --- |
+| `.\dev.ps1 doctor` | Report tools, targets, components and display backends without installing anything |
+| `.\dev.ps1 check` | Run the serial parser fixtures offline after setup |
+| `.\dev.ps1 test` | Run the host tests and setup simulations |
+| `.\dev.ps1 lint` | Check Rust formatting and both host and guest Clippy targets |
+| `.\dev.ps1 build` | Build the ELF, then create the raw BIOS image |
+| `.\dev.ps1 smoke -TimeoutSeconds 45` | Build and verify two new headless guests |
+| `.\dev.ps1 capture` | Boot, verify the halted CPU and each RGB pixel, then save a PNG |
+| `.\dev.ps1 soak -DurationSeconds 60` | Check the idle guest for a chosen interval, with before and after captures |
 
-Check runs synthetic serial fixtures only. After a successful build pin the verified dated nightly and retain Cargo.lock. The default nightly has not been validated yet.
+The pinned GNU toolchain, Cargo cache and extracted QEMU live under `.tools`. The scripts restore the caller's environment on exit. Run them directly instead of invoking unconfigured rustup proxies in this directory. The `rust-toolchain.toml` pin also applies to a manual `cargo` invocation, which can install Rust in the caller's own rustup home.
 
-    ./dev.ps1 test
-    ./dev.ps1 build
-    ./dev.ps1 smoke
-    ./dev.ps1 run
+## Find your way around
 
-The smoke command builds and runs two independent cold boots, without a display. The run command opens a QEMU window. If Rustup is inaccessible, report the exact path and use a normal user shell with a writable toolchain directory. If firmware fails to find a display, check the QEMU VGA and BIOS packages. For timeouts inspect target/aether/*.log. No log means no verified boot.
+- [Boot results and troubleshooting](docs/boot.md)
+- [Tests and evidence](docs/testing.md)
+- [Architecture and roadmap](docs/architecture.md)
+- [Design decisions](docs/decisions.md)
+- [Tools, libraries and font licences](docs/licenses.md)
+- [Desktop concept](docs/desktop.md)
+- [Handoff for the next session](docs/agent-status.md)
 
-## Boot contract
-
-Virtual BIOS -> bootloader 0.11.17 -> no_std entry -> COM1 -> checked framebuffer -> READY -> halt. No interrupts, networking, host shares, real disks or installed services. Both audio and networking are outside this milestone. The kernel uses original 5 x 7 glyphs.
+The smallest next step is M2 host tests for a physical memory map with holes, misaligned regions and reserved pages. The active build stops at M1. Keep all testing in QEMU and use only project-generated virtual images.
