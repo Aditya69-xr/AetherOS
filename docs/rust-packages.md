@@ -1,6 +1,6 @@
 # Rust package inventory
 
-These are the registry packages present in the dedicated project cache after the M1 builds, including the nested BIOS stage builds. Some tools fetch more packages than they link. Cargo.lock records the workspace resolution. The published bootloader stages use their own lockfiles. Licence expressions come from the package manifests.
+The dedicated Cargo cache after the 0.3.0 build includes host tools and nested BIOS builds. This list reports manifest declarations and can include packages fetched but never linked. See Cargo.lock for the workspace resolution.
 
 | Package and version | Declared licence |
 | --- | --- |
@@ -8,8 +8,10 @@ These are the registry packages present in the dedicated project cache after the
 | autocfg-1.1.0 | Apache-2.0 OR MIT |
 | bincode-1.3.3 | MIT |
 | bit_field-0.10.2 | Apache-2.0/MIT |
+| bit_field-0.10.4 | MIT OR Apache-2.0 |
 | bitflags-1.3.2 | MIT/Apache-2.0 |
 | bitflags-2.11.1 | MIT OR Apache-2.0 |
+| bitflags-2.13.2 | MIT OR Apache-2.0 |
 | bitvec-1.1.1 | MIT |
 | bootloader_api-0.11.17 | MIT OR Apache-2.0 |
 | bootloader-0.11.17 | MIT OR Apache-2.0 |
@@ -30,6 +32,7 @@ These are the registry packages present in the dedicated project cache after the
 | fastrand-2.5.0 | Apache-2.0 OR MIT |
 | fatfs-0.3.6 | MIT |
 | foldhash-0.2.0 | Zlib |
+| fontdue-0.9.3 | MIT OR Apache-2.0 OR Zlib |
 | funty-2.0.0 | MIT |
 | getopts-0.2.24 | MIT OR Apache-2.0 |
 | getrandom-0.4.4 | MIT OR Apache-2.0 |
@@ -38,8 +41,10 @@ These are the registry packages present in the dedicated project cache after the
 | heapless-0.7.17 | MIT OR Apache-2.0 |
 | itoa-1.0.19 | MIT OR Apache-2.0 |
 | libc-0.2.191 | MIT OR Apache-2.0 |
+| linked_list_allocator-0.10.6 | Apache-2.0/MIT |
 | llvm-tools-0.1.1 | MIT/Apache-2.0 |
 | lock_api-0.4.10 | MIT OR Apache-2.0 |
+| lock_api-0.4.14 | MIT OR Apache-2.0 |
 | log-0.4.19 | MIT OR Apache-2.0 |
 | log-0.4.35 | MIT OR Apache-2.0 |
 | mbr-nostd-0.1.0 | Apache-2.0 |
@@ -62,8 +67,10 @@ These are the registry packages present in the dedicated project cache after the
 | rustc-demangle-0.1.28 | MIT/Apache-2.0 |
 | rustc-literal-escaper-0.0.8 | Apache-2.0 OR MIT |
 | rustversion-1.0.13 | MIT OR Apache-2.0 |
+| rustversion-1.0.23 | MIT OR Apache-2.0 |
 | ryu-1.0.14 | Apache-2.0 OR BSL-1.0 |
 | scopeguard-1.1.0 | MIT/Apache-2.0 |
+| scopeguard-1.2.0 | MIT OR Apache-2.0 |
 | semver-1.0.17 | MIT OR Apache-2.0 |
 | serde_core-1.0.228 | MIT OR Apache-2.0 |
 | serde_core-1.0.230 | MIT OR Apache-2.0 |
@@ -84,6 +91,7 @@ These are the registry packages present in the dedicated project cache after the
 | tempfile-3.27.0 | MIT OR Apache-2.0 |
 | thiserror-1.0.69 | MIT OR Apache-2.0 |
 | thiserror-impl-1.0.69 | MIT OR Apache-2.0 |
+| ttf-parser-0.21.1 | MIT OR Apache-2.0 |
 | uart_16550-0.3.2 | MIT |
 | unicode-ident-1.0.10 | (MIT OR Apache-2.0) AND Unicode-DFS-2016 |
 | unicode-ident-1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 |

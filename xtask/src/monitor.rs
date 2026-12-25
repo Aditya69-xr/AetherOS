@@ -1,6 +1,6 @@
 //! Test-only QMP over a private pipe. COM1 always goes to a separate file.
 use crate::Result;
-use framebuffer::{Format, Screen};
+
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin};
@@ -59,43 +59,75 @@ impl Monitor {
             .ok_or("invalid QMP reply".into())
     }
 
+    pub fn hmp(&mut self, cmd: &str) -> Result<String> {
+        let reply =
+            self.send(json!({"execute":"human-monitor-command","arguments":{"command-line":cmd}}))?;
+        Ok(reply.as_str().ok_or("invalid monitor response")?.to_owned())
+    }
     pub fn inspect_idle(&mut self) -> Result<()> {
         let status = self.send(json!({"execute":"query-status"}))?;
         if status["running"] != true {
             return Err(format!("VM stopped: {status}").into());
         }
-        let regs=self.send(json!({"execute":"human-monitor-command","arguments":{"command-line":"info registers"}}))?;
-        let state = regs
-            .as_str()
-            .and_then(|s| s.lines().find(|s| s.contains("RFL=")))
-            .ok_or("missing CPU state")?;
-        let flags = state
-            .split("RFL=")
-            .nth(1)
-            .and_then(|s| s.split_whitespace().next())
-            .ok_or("missing flags")?;
-        if !state.contains("HLT=1") || u64::from_str_radix(flags, 16)? & 0x200 != 0 {
-            return Err(format!("expected halted CPU with interrupts masked: {state}").into());
+        for _ in 0..50 {
+            let regs = self.hmp("info registers")?;
+            let state = regs
+                .lines()
+                .find(|s| s.contains("RFL="))
+                .ok_or("missing CPU state")?;
+            let flags = state
+                .split("RFL=")
+                .nth(1)
+                .and_then(|s| s.split_whitespace().next())
+                .ok_or("missing flags")?;
+            if state.contains("HLT=1") && u64::from_str_radix(flags, 16)? & 0x200 != 0 {
+                println!("CPU idle between interrupts, IF=1");
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(13));
         }
-        println!("CPU halted, IF=0");
-        Ok(())
+        Err("CPU did not reach interruptible idle".into())
     }
-
-    pub fn capture(&mut self, base: &str, dims: (usize, usize)) -> Result<()> {
-        // Compare the entire lossless RGB scanout, including the title and numbers.
-        let path = format!("{base}.ppm");
-        self.send(json!({"execute":"screendump","arguments":{"filename":path,"format":"ppm"}}))?;
-        let pixels = std::fs::read(&path)?;
-        verify(&pixels, dims)?;
-        std::fs::remove_file(path)?;
+    pub fn capture(
+        &mut self,
+        base: &str,
+        dims: (usize, usize),
+        expected: &[u8],
+    ) -> Result<Vec<u8>> {
+        let ppm = format!("{base}.ppm");
         let png = format!("{base}.png");
+        let start = Instant::now();
+        let clock = loop {
+            self.send(json!({"execute":"screendump","arguments":{"filename":ppm,"format":"ppm"}}))?;
+            let bytes = std::fs::read(&ppm)?;
+            match verify(&bytes, dims, expected) {
+                Ok(()) => {
+                    let (w, h) = dims;
+                    let data = &bytes[bytes.len() - w * h * 3..];
+                    break data
+                        .chunks_exact(w * 3)
+                        .skip(14)
+                        .take(24)
+                        .flat_map(|row| row[(w - 85) * 3..].iter().copied())
+                        .collect();
+                }
+                Err(e) if start.elapsed() > Duration::from_secs(3) => {
+                    self.send(
+                        json!({"execute":"screendump","arguments":{"filename":png,"format":"png"}}),
+                    )?;
+                    return Err(format!("{e}. See {png}").into());
+                }
+                Err(_) => std::thread::sleep(Duration::from_millis(60)),
+            }
+        };
+        std::fs::remove_file(ppm)?;
         self.send(json!({"execute":"screendump","arguments":{"filename":png,"format":"png"}}))?;
-        println!("All {} pixels matched. QEMU capture {png}", dims.0 * dims.1);
-        Ok(())
+        println!("Matched desktop except live uptime. QEMU capture {png}");
+        Ok(clock)
     }
 }
 
-fn verify(ppm: &[u8], (w, h): (usize, usize)) -> Result<()> {
+fn verify(ppm: &[u8], (w, h): (usize, usize), expected: &[u8]) -> Result<()> {
     let header = format!("P6\n{w} {h}\n255\n");
     let data = ppm
         .strip_prefix(header.as_bytes())
@@ -104,28 +136,38 @@ fn verify(ppm: &[u8], (w, h): (usize, usize)) -> Result<()> {
         .checked_mul(h)
         .and_then(|n| n.checked_mul(3))
         .ok_or("pixel count overflow")?;
-    if len != data.len() || len > 64 * 1024 * 1024 {
+    if w < 640 || h < 400 || data.len() != len || expected.len() != len {
         return Err("invalid scanout size".into());
     }
-    let mut expected = vec![0; len];
-    Screen::new(&mut expected, w, h, w, 3, Format::Rgb)?.splash(env!("CARGO_PKG_VERSION"))?;
-    if let Some(i) = data.iter().zip(&expected).position(|(a, b)| a != b) {
-        return Err(format!("first scanout mismatch at {},{}", i / 3 % w, i / 3 / w).into());
+    for y in 0..h {
+        let start = y * w * 3;
+        // Only the independently ticking uptime digits can differ.
+        let end = start + 3 * if (14..38).contains(&y) { w - 85 } else { w };
+        if let Some(i) = data[start..end]
+            .iter()
+            .zip(&expected[start..end])
+            .position(|(a, b)| a != b)
+        {
+            return Err(format!("first mismatch at {},{y}", i / 3).into());
+        }
     }
     Ok(())
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
-    fn rejects_black_truncated_and_wrong_resolution_frames() {
-        let mut ppm = b"P6\n360 180\n255\n".to_vec();
-        assert!(verify(&ppm, (360, 180)).is_err());
-        ppm.resize(ppm.len() + 360 * 180 * 3, 0);
-        assert!(verify(&ppm, (360, 180)).is_err());
-        assert!(verify(&ppm, (720, 90)).is_err());
-        assert!(verify(b"invalid", (360, 180)).is_err());
+    fn rejects_wrong_size_and_different_pixels() {
+        let mut ppm = b"P6\n640 480\n255\n".to_vec();
+        let len = ppm.len();
+        let expected = vec![0xfe; 640 * 480 * 3];
+        assert!(verify(&ppm, (640, 480), &expected).is_err());
+        ppm.extend_from_slice(&expected);
+        assert!(verify(&ppm, (640, 480), &expected).is_ok());
+        assert!(verify(&ppm, (800, 480), &expected).is_err());
+        ppm[len + (640 * 16 + 610) * 3] = 0;
+        assert!(verify(&ppm, (640, 480), &expected).is_ok());
+        ppm[len + (640 * 140 + 110) * 3] = 0;
+        assert!(verify(&ppm, (640, 480), &expected).is_err());
     }
 }

@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('doctor','check','test','lint','build','run','launch','smoke','capture','soak')]
+    [ValidateSet('doctor','check','test','lint','build','run','launch','smoke','capture','soak','interact')]
     [string]$Task = 'doctor',
     [ValidateRange(1,600)][int]$TimeoutSeconds = 45,
     [ValidateRange(1,7200)][int]$DurationSeconds = 60
@@ -10,7 +10,7 @@ $ErrorActionPreference = 'Stop'
 Invoke-AetherEnvironment $PSScriptRoot {
     if ($Task -eq 'doctor') { Show-AetherDoctor; return }
     $q = Find-AetherQemu
-    if ($Task -in 'run','launch','smoke','capture','soak' -and !$q) { throw 'QEMU missing. Run .\setup.ps1 -Headless' }
+    if ($Task -in 'run','launch','smoke','capture','soak','interact' -and !$q) { throw 'QEMU missing. Run .\setup.ps1 -Headless' }
     if ($Task -eq 'launch') {
         if (!(Test-Path target\release\xtask.exe) -or !(Test-Path target\aether\aether.img)) {
             throw 'Missing build. Run .\setup.ps1 -Headless'
@@ -25,14 +25,14 @@ Invoke-AetherEnvironment $PSScriptRoot {
         return
     }
     if ($Task -eq 'test') {
-        Invoke-AetherNative $cargo test --locked -p framebuffer -p boot-log
+        Invoke-AetherNative $cargo test --locked -p framebuffer -p boot-log -p aether-memory -p desktop -p notebook
         Invoke-AetherNative $cargo test --locked --release -p xtask
         & .\tests\setup.ps1
         return
     }
     if ($Task -eq 'lint') {
         Invoke-AetherNative $cargo fmt --all '--' --check
-        Invoke-AetherNative $cargo clippy --locked --release -p framebuffer -p boot-log -p xtask --all-targets '--' -D warnings
+        Invoke-AetherNative $cargo clippy --locked --release -p framebuffer -p boot-log -p aether-memory -p desktop -p notebook -p xtask --all-targets '--' -D warnings
         Invoke-AetherNative $cargo clippy --locked --release -p kernel --target x86_64-unknown-none '--' -D warnings
         return
     }

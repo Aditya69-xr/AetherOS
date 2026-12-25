@@ -1,4 +1,6 @@
-## Desktop design | Resume by task
+# Desktop design | Resume by task
+
+See [the desktop guide](../README.md) for the implemented controls. The 0.3.0 preview saves notes, window positions and preferences. Process grouping, parking, independent clients and the performance goals below remain design work.
 
 Design for a student switching between a lab, lecture and development project on one small screen. Use familiar Windows-style window controls and snapping, plus Linux-style workspaces and keyboard navigation. The idea to test is whether a workspace can reopen sensibly even on a different screen size.
 
@@ -10,4 +12,3 @@ Design for a student switching between a lab, lecture and development project on
 - Save application ID, document reference, workspace ID, normalised window rectangle, tile group, stacking order and optional app state version. Save only references the user can still access. Never store tokens or passwords. Validate on restore. Clamp windows to the new screen and stack them when the display is too small. Preserve the last known good layout if a new record is incomplete.
 - Restore documents and layout, not arbitrary process memory. Missing applications should produce an explanatory placeholder. Never rerun terminal commands during restoration. Provide a clear delete-session control.
 - Validate with five students. Compare time to resume a task after restart against manually reopening the same files. Track lost windows, broken references and accidental data loss. If it does not help, simplify it.
-

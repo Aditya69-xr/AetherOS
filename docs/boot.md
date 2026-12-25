@@ -1,4 +1,48 @@
-# M0 and M1 boot record
+# Desktop boot record · 0.3.0
+
+Verified on 25 December 2026 using Windows x86-64, Rust 1.103.0-nightly (33686a574), LLVM 23.1.8 and QEMU 11.2.0. The BIOS image is 2,589,696 bytes. SHA-256 is `A2221179098F362033BC1E73F001165849DABDAFE63AFBC3A56D39D4EA481058`. The machine uses TCG, one CPU, 256 MiB RAM, VGA and no network.
+
+### Evidence from the release run
+
+```text
+BOOT_ENTRY
+SERIAL_OK
+FRAMEBUFFER_OK 1280x720
+MEMORY_OK 262270976 237047808
+IRQ_OK breakpoint=1 timer=3 ps2=2
+NOTES_OK disk
+DESKTOP_OK
+AETHER_READY
+```
+
+The memory numbers are usable bytes at boot and free physical frame bytes after the heap and page tables. The timer field reports ticks at verification. Values may differ across builds.
+
+| Check | Observed result |
+| --- | --- |
+| Host | 23 Rust tests and six Windows setup simulations passed. Formatting and Clippy passed. |
+| Cold boots | Both reached the desktop in 1,117 ms and 1,134 ms, including emulator and firmware startup. Each had an independent disk and serial log. |
+| Input and persistence | 14 QEMU screen checks across three guests. The first typed Aether, undid and redid an edit, saved by mouse, switched workspaces and saved z with Ctrl + S. It ran help, dragged and resized Notes, tiled, used the right-click menu and saved the Dusk layout. Both restarts restored the layout and both notes. No command replay occurred. |
+| Idle | 120 seconds with stable serial output, HLT between interrupts, IF set, a changing uptime display and matching desktop pixels elsewhere. |
+| Missing disk | A separate launch without the storage device reported NOTES_OK ram. Typing and Ctrl + S produced Saved in RAM. |
+| Windows | Start Aether OS.cmd opened a responsive GTK window titled QEMU (Aether OS). The new COM1 log reached NOTES_OK disk and AETHER_READY. |
+
+Reproduce these checks with [the verification guide](testing.md). The desktop is a kernel-mode preview. The [roadmap](architecture.md) tracks the remaining work.
+
+### Desktop troubleshooting
+
+| Symptom | Action |
+| --- | --- |
+| Mouse stays inside the guest | Press Ctrl + Alt + G. Click inside again to capture it. |
+| Cannot obtain a write lock | Close any previous instance using this notes disk, then reopen the launcher. |
+| Changes disappear on exit | Check for Saved to disk in each note. Save layout is a separate command in Settings. |
+| Invalid notes volume or RAM only | Close QEMU, preserve a copy of data/notes.img and inspect the latest run log. Never overwrite the only copy during recovery. |
+| Splash stays on screen | Read the newest run log under target/aether. Check for AETHER_FAIL and compare with the transcript above. |
+
+---
+
+# Historical M0 and M1 boot record
+
+This section describes the earlier 0.1.0 release only.
 
 ## Verified on 25 December 2026
 

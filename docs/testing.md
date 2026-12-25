@@ -1,40 +1,31 @@
-# How to verify Aether M1
+# How to verify the desktop
 
-From PowerShell in the repository root, run `.\setup.ps1 -Headless` first. The command fails if setup, tests, either build stage or a guest boot fails. It never opens a GUI with `-Headless`. Run `.\dev.ps1 lint` and `.\dev.ps1 capture` for the other checks.
+Run these commands from the extracted project root on Windows. Close the interactive guest before building.
 
-## Test boundaries
-
-| Check | What must hold |
-| --- | --- |
-| `boot-log` | Only one complete, ordered transcript, LF or CRLF, with valid dimensions. Reject wrong case, duplicate or skipped lines, trailing output and panic or failure messages. An incomplete write stays pending. |
-| `framebuffer` | RGB and BGR, three and four bytes per pixel, the last pixel, clipped coordinates, unsupported formats, pitch and length overflow, padding, unused fourth bytes, small modes and long versions. Render 360×180, 640×480, 801×601, 1024×768 and 1280×720 into ordinary buffers. |
-| `xtask` | A black, truncated or incorrectly sized monitor dump must fail verification. |
-| `tests/setup.ps1` | Simulate headless, windowed and four failed setup paths in a space-containing directory. Check command order and caller environment restoration. No real installations or boots in these fixtures. |
-| `smoke` | Launch two fresh QEMU processes in sequence. Give each a new, exclusively created COM1 log. Poll at 25 ms intervals and check again 400 ms after READY. Reject early exits or timeout. The runner stops only the child it spawned. |
-| `capture` | Read CPU state and a PPM scanout from QEMU over a private standard I/O pipe. Check that the VM is running with the vCPU halted and IF clear. Compare the scanout with the expected RGB frame and save a separate PNG directly from QEMU. |
-| `soak` | Repeat serial checks every second, inspect CPU state about once per minute and verify the entire scanout at both ends. Accept 1 to 7,200 seconds. |
-
-The host renders reference pixels in memory using the same drawing library as the guest. A match checks the guest's framebuffer wiring and the actual output of the emulated VGA adapter. A shared layout bug could still match, so review the captured PNG too. No host image is substituted for a guest screenshot.
-
-## Reading the evidence
-
-The normal profile uses `-monitor none`. The capture and soak profiles add only `-qmp stdio` on private pipes. Serial output is always a separate `target\aether\*.log` file. A valid M1 log has four lines and a final newline.
-
-```text
-BOOT_ENTRY
-SERIAL_OK
-FRAMEBUFFER_OK 1280x720
-AETHER_READY
+```powershell
+.\setup.ps1 -Headless
+.\dev.ps1 lint
+.\dev.ps1 interact
+.\dev.ps1 soak -DurationSeconds 120
+.\dev.ps1 launch
 ```
 
-The dimensions above are from the verified machine. Other valid modes are allowed. The launch-to-READY measurement starts before spawning QEMU and ends when the host first reads the full marker. It includes emulator startup, BIOS, loader, guest and polling latency. It excludes compilation, the 400 ms settling interval and screen capture.
+The first command provisions missing tools, runs the host tests and setup simulations, builds the ELF and BIOS image and performs two cold boots. Lint runs formatting and Clippy for host and guest targets. Use `.\dev.ps1 test`, `.\dev.ps1 smoke` or `.\dev.ps1 capture` to rerun individual stages. Use `.\dev.ps1 check` for the serial parser alone.
 
-## Recheck a source change
+## Verification boundaries
 
-1. Run `.\dev.ps1 test` and `.\dev.ps1 lint`.
-2. Run `.\dev.ps1 smoke`. Inspect the two filenames printed in that run.
-3. Run `.\dev.ps1 capture`. Open the new PNG and check the version, mode, text and colour order.
-4. Run `.\dev.ps1 launch` to check the window. Close the QEMU window to return to the terminal.
-5. For a longer check, use `.\dev.ps1 soak -DurationSeconds 2700`.
+| Check | What it covers |
+| --- | --- |
+| Memory | Exclude reserved and partial pages, map holes and page zero. Exercise exhaustion, reuse and double free. Check each new translation and heap allocation, oversize rejection and release in the guest. |
+| Desktop | Modifier releases, mouse packet recovery, signed motion, workspace isolation, clipboard, undo, note capacity, failed save, layout validation, small screens, dock clicks and clock-only redraws. |
+| Framebuffer | RGB and BGR at 3 and 4 bytes per pixel, pitch and length validation, clipping, padding, reserved bytes and cursor restoration. |
+| Notebook | Wrong volume, invalid payloads, newest-slot corruption and interrupted saves at each sector boundary before commit. |
+| Setup | Six simulations in paths with spaces including failure propagation and caller environment restoration. |
+| Boot | Require one ordered serial transcript with dimensions, memory counts, breakpoint, PIT ticks, two PS/2 devices, persistent disk and desktop. Reject errors, duplicates and incomplete boots. Each VM has a new log. |
+| Capture | Read the CPU over QMP. Verify interruptible idle with IF set. Compare QEMU RGB output against the host-rendered expected scene, excluding the 85×24 live uptime area. Keep a PNG from QEMU. |
+| Interact | Send keyboard scan codes and relative mouse events through the emulator. Compare to high-level actions using the same renderer. Save two different notes, run help, drag, resize, tile, open the launcher, inspect Files and save a new wallpaper with layout. Start two more VMs on the same test disk. Verify Study, a fresh terminal and Focus each time. |
+| Soak | Poll serial every second and periodically inspect CPU state. Compare the desktop at both ends. For runs of three seconds or more, require a change in the uptime pixels. |
 
-Never reuse an old READY log to approve a new build. Never replace the generated virtual disk argument with a device path.
+The pixel tests exercise device handling and presentation. Because both sides use the same renderer, also inspect the PNGs for readability and layout. The scripted clicks use the 1280×720 profile. In a manual run, click the guest, type, drag and switch workspaces. Press Ctrl + Alt + G to return control to Windows.
+
+Each automated run creates its own virtual notes disk beside the logs under `target/aether/`. Only interactive launches use `data/notes.img`. Never use a host device path as a guest disk. An unexpected notes disk must be preserved for inspection. A direct guest boot with no notes disk may run in RAM-only mode. Automated verification deliberately rejects that mode.

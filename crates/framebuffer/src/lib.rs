@@ -76,3 +76,94 @@ impl<'a> Screen<'a> {
 
 #[cfg(test)]
 mod tests;
+impl Screen<'_> {
+    pub fn update_clock(&mut self, image: &[u32]) {
+        if self.width * self.height != image.len() {
+            return;
+        }
+        for y in 14..38.min(self.height) {
+            for x in self.width.saturating_sub(85)..self.width {
+                let [b, g, r, _] = image[y * self.width + x].to_le_bytes();
+                self.pixel(x, y, [r, g, b]);
+            }
+        }
+    }
+    // Copy the back buffer on damage. Cursor movement alone only touches
+    // its old and new bounds. The back buffer never contains the pointer.
+    pub fn present(&mut self, image: &[u32], old: Option<(usize, usize)>, pos: (usize, usize)) {
+        if self.width * self.height != image.len() {
+            return;
+        }
+        if old.is_none() && self.format == Format::Bgr && self.step == 4 {
+            for (src, row) in image
+                .chunks_exact(self.width)
+                .zip(self.buf.chunks_exact_mut(self.pitch))
+            {
+                for (rgb, dest) in src.iter().zip(row.as_chunks_mut::<4>().0) {
+                    let [b, g, r, _] = rgb.to_le_bytes();
+                    dest[0] = b;
+                    dest[1] = g;
+                    dest[2] = r;
+                }
+            }
+        } else {
+            let (left, top, w, h) = match old {
+                Some((x, y)) => (x, y, 17, 24),
+                None => (0, 0, self.width, self.height),
+            };
+            for y in top..top.saturating_add(h).min(self.height) {
+                for x in left..left.saturating_add(w).min(self.width) {
+                    let [b, g, r, _] = image[y * self.width + x].to_le_bytes();
+                    self.pixel(x, y, [r, g, b]);
+                }
+            }
+        }
+        let (px, py) = pos;
+        if px >= self.width || py >= self.height {
+            return;
+        }
+        for (y, row) in [
+            "#",
+            "##",
+            "#o#",
+            "#oo#",
+            "#ooo#",
+            "#oooo#",
+            "#ooooo#",
+            "#oooooo#",
+            "#ooooooo#",
+            "#oooooooo#",
+            "#ooooooooo#",
+            "#oooooooooo#",
+            "#ooooooooooo#",
+            "#oooooooooooo#",
+            "#ooooooooooooo#",
+            "#oooooooooooooo#",
+            "#oooooo##########",
+            "#ooo#ooo#",
+            "#oo##ooo#",
+            "#o#  #ooo#",
+            "##   #ooo#",
+            "#     #ooo#",
+            "      #oo#",
+            "       ##",
+        ]
+        .iter()
+        .enumerate()
+        {
+            for (x, ch) in row.bytes().enumerate() {
+                if ch != b' ' {
+                    self.pixel(
+                        px + x,
+                        py + y,
+                        if ch == b'#' {
+                            [5, 16, 22]
+                        } else {
+                            [247, 255, 255]
+                        },
+                    )
+                }
+            }
+        }
+    }
+}

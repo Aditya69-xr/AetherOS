@@ -1,9 +1,11 @@
-# Codex handoff
+# Aether desktop handoff
 
-Codex picked up the Antigravity starter on 25 December 2026 in `C:\workspace\AetherOS`. The local handoff and v3 brief define the scope through M1. The original files remain available in the baseline Git commit `b437b78`. See [boot.md](boot.md) for fresh guest results.
+The 25 December 2026 continuation extends the earlier M1 handoff through M2 and M3, with a working desktop requested ahead of the full user-space architecture. Local project root on the original machine is `C:\workspace\AetherOS`. Git commit `4c7ca57` preserves the first-boot build. The original Antigravity documents and launcher remain for reference.
 
 ## Current state
-The project builds a real x86-64 Rust kernel and starts it under QEMU on Windows. The project-local toolchain and QEMU are ready. Run `.\dev.ps1 launch` for the last image or `.\dev.ps1 run` to rebuild. Do not start another IDE agent against the same files. The legacy `Start-Antigravity.cmd` and original brief remain for reference.
 
-## Next session
-Begin M2 only when requested. First isolate the translation of bootloader memory regions into usable, page-aligned physical frame ranges. Test gaps, overlaps, overflow and reserved ranges in host tests before giving any allocator to the kernel. Preserve the M1 smoke and capture checks. Desktop windows, input, processes and persistence are later milestones.
+Use [the controls and setup guide](../README.md). The guest has a guarded heap, exception and IRQ handling, timer, keyboard, mouse, software rendering, three workspaces and a separate virtual disk for notes and layout. These are selected M6–M8 features. The apps share kernel privilege and use a built-in event loop. There is no general filesystem or process isolation.
+
+## Next engineering work
+
+M4 still needs a scheduler, isolated address spaces, an ELF loader, ring 3 transitions and a minimal syscall interface. First exercise context switches and exception containment with test tasks in a disposable VM. Keep the current desktop working as a reference while introducing user-mode clients. Before changing the disk format, test a migration on a copy. Keep `data/` out of test fixtures and archives. See [boot evidence](boot.md) and [regression tests](testing.md).

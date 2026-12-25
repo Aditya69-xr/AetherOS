@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 mod image;
+mod interaction;
 mod monitor;
 mod vm;
 
@@ -22,6 +23,7 @@ fn main() -> Result<()> {
     }
     let timeout = std::time::Duration::from_secs(seconds);
     match task.to_str() {
+        Some("interact") => vm::interact(&qemu, timeout),
         Some("run") => vm::run(&qemu),
         Some("smoke") => {
             for n in 1..=2 {
@@ -42,6 +44,6 @@ fn main() -> Result<()> {
             }
             vm::check(&qemu, timeout, Some(hold))
         }
-        _ => Err("expected build, run, smoke, capture or soak".into()),
+        _ => Err("expected build, run, smoke, capture, interact or soak".into()),
     }
 }

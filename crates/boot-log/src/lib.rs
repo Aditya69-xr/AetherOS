@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-/// Only a single, complete M1 boot is accepted. Unfinished writes are pending.
+/// Only a single, complete desktop boot is accepted. Unfinished writes are pending.
 /// Serial logging by the loader is disabled, so a prefix or second boot is a fault.
 pub fn inspect(text: &str) -> Result<Option<(usize, usize)>, &'static str> {
     let lower = text.to_ascii_lowercase();
@@ -32,11 +32,48 @@ pub fn inspect(text: &str) -> Result<Option<(usize, usize)>, &'static str> {
         .and_then(|s| s.split_once('x'))
         .ok_or("invalid framebuffer marker")?;
     let dims = (dimension(w)?, dimension(h)?);
+    if !(640..=1920).contains(&dims.0) || !(400..=1080).contains(&dims.1) {
+        return Err("unsupported dimensions");
+    }
+    let Some(mem) = next() else { return Ok(None) };
+    memory(mem)?;
+    let Some(irq) = next() else { return Ok(None) };
+    let timer = irq
+        .strip_prefix("IRQ_OK breakpoint=1 timer=")
+        .and_then(|s| s.strip_suffix(" ps2=2"))
+        .and_then(|s| s.parse::<u64>().ok());
+    if timer.is_none_or(|n| n < 3) {
+        return Err("interrupt test missing");
+    }
+    for marker in ["NOTES_OK disk", "DESKTOP_OK"] {
+        match next() {
+            None => return Ok(None),
+            Some(line) if line == marker => (),
+            _ => return Err("missing disk or desktop"),
+        }
+    }
     match next() {
         None => Ok(None),
         Some("AETHER_READY") if lines.next().is_none() => Ok(Some(dims)),
         _ => Err("unexpected data at READY"),
     }
+}
+
+pub fn memory(line: &str) -> Result<(usize, usize), &'static str> {
+    let (usable, free) = line
+        .strip_prefix("MEMORY_OK ")
+        .and_then(|s| s.split_once(' '))
+        .ok_or("missing memory report")?;
+    let parse = |s: &str| s.parse::<usize>().map_err(|_| "invalid memory report");
+    let (usable, free) = (parse(usable)?, parse(free)?);
+    if !usable.is_multiple_of(4096)
+        || !free.is_multiple_of(4096)
+        || usable > 1024 * 1024 * 1024
+        || usable.saturating_sub(free) < 24 * 1024 * 1024
+    {
+        return Err("inconsistent frame counts");
+    }
+    Ok((usable, free))
 }
 
 fn dimension(s: &str) -> Result<usize, &'static str> {
@@ -51,7 +88,7 @@ fn dimension(s: &str) -> Result<usize, &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const GOOD: &str = "BOOT_ENTRY\nSERIAL_OK\nFRAMEBUFFER_OK 1024x768\nAETHER_READY\n";
+    const GOOD: &str = "BOOT_ENTRY\nSERIAL_OK\nFRAMEBUFFER_OK 1024x768\nMEMORY_OK 262287360 237064192\nIRQ_OK breakpoint=1 timer=3 ps2=2\nNOTES_OK disk\nDESKTOP_OK\nAETHER_READY\n";
 
     #[test]
     fn accepts_only_complete_records() {
@@ -87,6 +124,10 @@ mod tests {
             GOOD.replace("SERIAL_OK\n", ""),
             GOOD.replace("BOOT_ENTRY", "boot_entry"),
             GOOD.repeat(2),
+            GOOD.replace("disk", "ram"),
+            GOOD.replace("timer=3", "timer=0"),
+            GOOD.replace("262287360", "4096"),
+            GOOD.replace("DESKTOP_OK\n", ""),
             format!("garbage\n{GOOD}"),
             format!("{GOOD}B"),
             "AETHER_READY\n".into(),

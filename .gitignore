@@ -3,3 +3,5 @@ target/
 *.img
 *.qcow2
 *.log
+
+data/

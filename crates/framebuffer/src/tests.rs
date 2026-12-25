@@ -74,3 +74,25 @@ fn errors_before_painting() {
     }
     assert!(buf.iter().all(|&b| b == 0));
 }
+
+#[test]
+fn partial_present_matches_full_frame_even_at_edges() {
+    for format in [Format::Bgr, Format::Rgb] {
+        for step in [3, 4] {
+            let mut buf = vec![0x77; 104 * 48 * step];
+            let mut expected = buf.clone();
+            let mut s = Screen::new(&mut buf, 100, 48, 104, step, format).unwrap();
+            let mut pixels = vec![0x123456; 100 * 48];
+            s.present(&pixels, None, (21, 17));
+            for row in pixels.as_chunks_mut::<100>().0.iter_mut().skip(14).take(24) {
+                row[15..].fill(0xabcdef)
+            }
+            s.update_clock(&pixels);
+            s.present(&pixels, Some((21, 17)), (99, 47));
+            Screen::new(&mut expected, 100, 48, 104, step, format)
+                .unwrap()
+                .present(&pixels, None, (99, 47));
+            assert_eq!(buf, expected);
+        }
+    }
+}

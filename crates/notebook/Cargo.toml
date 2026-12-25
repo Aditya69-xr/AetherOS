@@ -1,0 +1,5 @@
+[package]
+name = "notebook"
+version.workspace = true
+edition = "2021"
+publish = false

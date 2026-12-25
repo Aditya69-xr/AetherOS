@@ -1,14 +1,23 @@
 #![no_std]
+#![feature(abi_x86_interrupt)]
 #![no_main]
 #![deny(unsafe_op_in_unsafe_fn)]
 
+extern crate alloc;
 mod arch;
+use arch::x86_64::{devices, memory};
 use arch::x86_64::{halt, start, Serial};
 use bootloader_api::{entry_point, info::PixelFormat, BootInfo};
 use core::fmt::Write;
 use framebuffer::{Format, Screen};
 
-entry_point!(boot);
+const CONFIG: bootloader_api::BootloaderConfig = {
+    let mut c = bootloader_api::BootloaderConfig::new_default();
+    c.kernel_stack_size = 1024 * 1024;
+    c.mappings.physical_memory = Some(bootloader_api::config::Mapping::Dynamic);
+    c
+};
+entry_point!(boot, config = &CONFIG);
 
 fn fail(reason: &str) -> ! {
     // No lock, formatting of PanicInfo, heap access or retry on a dead port.
@@ -54,8 +63,91 @@ fn boot(info: &'static mut BootInfo) -> ! {
     if let Err(reason) = screen.splash(env!("CARGO_PKG_VERSION")) {
         fail(reason);
     }
-    if Serial.write_str("AETHER_READY\n").is_err() {
-        fail("serial timeout");
+    let offset = info
+        .physical_memory_offset
+        .into_option()
+        .unwrap_or_else(|| fail("no physical mapping"));
+    // SAFETY: called once before interrupts or allocators, with the loader map.
+    let memory = unsafe { memory::init(&info.memory_regions, offset) }.unwrap_or_else(|s| fail(s));
+    let _ = writeln!(Serial, "MEMORY_OK {} {}", memory.usable, memory.free());
+    devices::init().unwrap_or_else(|s| fail(s));
+    let _ = writeln!(
+        Serial,
+        "IRQ_OK breakpoint=1 timer={} ps2=2",
+        devices::ticks()
+    );
+    use desktop::{
+        input::{Keyboard, Mouse},
+        Desktop, Stats,
+    };
+    if !(640..=1920).contains(&m.width) || !(400..=1080).contains(&m.height) {
+        fail("unsupported desktop resolution")
     }
-    halt()
+    let free = memory.free();
+    let stats = || Stats {
+        usable: memory.usable,
+        free,
+        heap: memory::HEAP_BYTES,
+        used: memory::used(),
+        seconds: devices::ticks() / 100,
+    };
+    let mut desk = Desktop::new(m.width as i32, m.height as i32, stats());
+    let mut notebook =
+        match arch::x86_64::disk::NotesDisk::identify().and_then(notebook::Notebook::mount) {
+            Ok((disk, notes)) => {
+                let [study, build, focus, layout] = notes;
+                desk.load_notes([study, build, focus]);
+                if let Some(record) = layout {
+                    let _ = desk.restore_layout(&record);
+                }
+                let _ = writeln!(Serial, "NOTES_OK disk");
+                Some(disk)
+            }
+            Err(_) => {
+                let _ = writeln!(Serial, "NOTES_OK ram");
+                None
+            }
+        };
+    let mut keyboard = Keyboard::default();
+    let mut mouse = Mouse::default();
+    let mut pos = desk.pointer();
+    desk.redraw(stats());
+    screen.present(desk.pixels(), None, pos);
+    if Serial.write_str("DESKTOP_OK\nAETHER_READY\n").is_err() {
+        fail("serial timeout")
+    }
+    loop {
+        if devices::lost() != 0 {
+            keyboard = Keyboard::default();
+            mouse = Mouse::default();
+            desk.cancel_input();
+        }
+        for _ in 0..256 {
+            let Some((aux, b)) = devices::pop() else {
+                break;
+            };
+            if aux {
+                if let Some(event) = mouse.byte(b) {
+                    desk.motion(event)
+                }
+            } else if let Some(key) = keyboard.byte(b) {
+                desk.key(key)
+            }
+            if let Some(disk) = notebook.as_mut() {
+                desk.save_pending(|id, text| disk.save(id, text).is_ok());
+            }
+        }
+        let next = desk.pointer();
+        match desk.redraw(stats()) {
+            desktop::Damage::Full => screen.present(desk.pixels(), None, next),
+            desktop::Damage::Clock => {
+                screen.update_clock(desk.pixels());
+                screen.present(desk.pixels(), Some(pos), next);
+            }
+            desktop::Damage::None if pos != next => screen.present(desk.pixels(), Some(pos), next),
+            _ => (),
+        }
+        pos = next;
+        devices::sleep();
+    }
 }

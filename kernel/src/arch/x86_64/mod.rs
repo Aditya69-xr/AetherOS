@@ -1,3 +1,5 @@
+pub mod devices;
+pub mod memory;
 use core::arch::asm;
 
 const COM1: u16 = 0x3f8;
@@ -54,3 +56,4 @@ pub fn halt() -> ! {
         }
     }
 }
+pub mod disk;

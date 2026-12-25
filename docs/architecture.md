@@ -1,40 +1,39 @@
 # Aether architecture
 
-## M1 implementation
+## Desktop preview, version 0.3.0
+
+Windows runs the project-local Rust build and QEMU. The guest uses a BIOS loader and runs the Aether kernel on a single virtual x86-64 CPU. The host passes a snapshot of the raw boot image, a separate notes disk and a serial file. The desktop, pointer, window state, editing and disk I/O all run in the guest. QMP is present only in verification runs, on private pipes.
 
 ```text
-Windows host                       QEMU PC guest
-------------                       -------------
-dev.ps1
-  |-- cargo (bare metal)
-  |     kernel ELF ----.
-  |-- cargo (host)     |
-  |     xtask <--------'
-  |       |
-  |       +--> aether.img -------> SeaBIOS + virtual IDE snapshot
-  |                                  |
-  |                               Rust BIOS stages
-  |                                  |
-  |                               BootInfo + ELF entry
-  |                                  |
-  |                               mask IRQs, initialise COM1
-  |                                  |
-  |                               validate framebuffer
-  |                                  |
-  |                               draw Aether --> virtual VGA
-  |                                  |
-  |-- boot-log <---- serial file -- READY, then CLI + HLT
-  |
-  '-- capture only <---- QMP pipe -- monitor reads VGA and CPU
+Windows                                      QEMU guest
+dev.ps1 --> cargo --> ELF --> xtask
+                                 |           BIOS loader
+                          aether.img ----------> kernel
+                                                 |   |
+     COM1 log <--------------------------- diagnostics |
+                                                    event loop <--- PIT + PS/2
+                                                     |      |
+     data/notes.img <---- virtual IDE <----- notebook       |
+                                                    desktop + apps
+                                                            |
+     QEMU window <----------------------------- VGA framebuffer
 ```
 
-`kernel/src/arch/x86_64` owns all handwritten assembly, including bounded COM1 polling and the idle policy. `kernel/src/main.rs` takes the exclusive bootloader-provided framebuffer borrow, maps the colour format and reports failures. `crates/framebuffer` is safe, allocation-free Rust. It checks the pitch and total extent before any pixel write. The same crate runs on byte arrays during host tests.
+### Memory and interrupts
 
-`xtask` is a native Windows executable. It builds a BIOS image with the matching rust-osdev bootloader, starts QEMU using separate arguments and validates fresh evidence. The image path is fixed relative to the repository. No shared folder, host block device, network or hardware passthrough is configured.
+The loader maps physical memory at a dynamic offset. The early allocator admits complete usable 4 KiB frames, excludes page zero and vetoes any frame touched by a reserved range. Its two bitmaps cover the first GiB. Memory above that stays unavailable. The active page table receives a 24 MiB supervisor-only, non-executable heap with an unmapped page on each side. Boot verifies translations, fallible heap growth and reclamation. There is no swapping or dynamic heap expansion.
 
-Everything below is a roadmap. The M1 guest has no task scheduler, heap or userspace.
+The x86 module installs a GDT, TSS, separate double-fault stack and IDT. A software breakpoint must return once. A remapped PIC delivers approximately 100 PIT ticks per second and the two PS/2 IRQs. The handlers queue bytes and acknowledge hardware. The foreground loop decodes input, edits application state and presents pixels. It disables interrupts before checking for queued input and uses STI plus HLT when idle. Fatal exceptions report through bounded COM1 output.
 
-## Architecture beyond M1
+### Desktop and disk
+
+The host build rasterises Lato at six sizes. The guest draws the wallpaper, applications and text into a software buffer and restores the cursor from that buffer. Pointer-only movement updates the old and new cursor bounds. Uptime normally updates a small rectangle. App or layout changes redraw the scene. The Memory panel displays counts from the frame allocator and heap. In this version the frame pool stops allocating after setup.
+
+The primary IDE slave must match the intended serial, capacity and volume header. The driver restricts writes to sectors 1–136. Each of three note records and one layout record has two 17-sector slots. A save writes the other slot's payload, flushes, writes a versioned header with checksums, flushes again and reads the result back. Mount selects the newest valid generation for each record. A malformed layout is ignored. Terminal commands, clipboard and edit history are never part of a session record. Notes are plain text and a prior generation may remain on disk.
+
+## Roadmap
+
+M2 and M3 are implemented for the QEMU profile. To make the requested desktop usable early, the build also includes selected M6–M8 features as kernel components. The following table describes the intended separation after M4 and M5. Applications currently share a single privilege level and address space.
 
 Adopt a modular monolithic kernel for the first usable version. Start with drivers compiled into the kernel and explicit internal interfaces. Once processes and IPC work, move policy, the compositor and applications into user space. Do not describe this design as a microkernel. Keep application failures out of kernel privilege wherever possible.
 

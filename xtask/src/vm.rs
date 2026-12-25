@@ -41,6 +41,37 @@ fn machine(qemu: &OsStr, name: &str) -> Command {
     cmd
 }
 
+fn attach_notes(cmd: &mut Command, path: &str) -> Result<()> {
+    use notebook::{DISK_SIZE, SERIAL, VOLUME};
+    use std::io::{ErrorKind, Read, Write};
+    match fs::File::create_new(path) {
+        Ok(mut disk) => {
+            disk.set_len(DISK_SIZE)?;
+            disk.write_all(VOLUME)?;
+            disk.sync_all()?;
+        }
+        Err(e) if e.kind() == ErrorKind::AlreadyExists => {
+            let m = fs::symlink_metadata(path)?;
+            if !m.is_file() || m.len() != DISK_SIZE {
+                return Err("Unexpected notes file. Kept unchanged.".into());
+            }
+            let mut header = [0; 512];
+            fs::File::open(path)?.read_exact(&mut header)?;
+            if !header.starts_with(VOLUME) {
+                return Err("Invalid notes volume. Kept unchanged.".into());
+            }
+        }
+        Err(e) => return Err(e.into()),
+    }
+    cmd.args([
+        "-drive",
+        &format!("file={path},format=raw,if=none,id=notes,cache=writethrough"),
+        "-device",
+        &format!("ide-hd,drive=notes,bus=ide.0,unit=1,serial={SERIAL}"),
+    ]);
+    Ok(())
+}
+
 pub fn run(qemu: &OsStr) -> Result<()> {
     let output = Command::new(qemu).args(["-display", "help"]).output()?;
     let help = format!(
@@ -58,8 +89,12 @@ pub fn run(qemu: &OsStr) -> Result<()> {
         "sdl"
     };
     let name = base("run")?;
+    let name = name.as_str();
     println!("Opening {display}. Serial log {name}.log");
-    let status = machine(qemu, &name).args(["-display", display]).status()?;
+    fs::create_dir_all("data")?;
+    let mut cmd = machine(qemu, name);
+    attach_notes(&mut cmd, "data/notes.img")?;
+    let status = cmd.args(["-display", display]).status()?;
     if !status.success() {
         return Err(format!("QEMU exited with {status}").into());
     }
@@ -90,9 +125,31 @@ pub fn check(qemu: &OsStr, timeout: Duration, hold: Option<u64>) -> Result<()> {
         Some(0) => "capture",
         Some(_) => "soak",
     })?;
+    let disk = format!("{name}.img");
+    verify(qemu, timeout, hold, &name, &disk, None)
+}
+pub fn interact(qemu: &OsStr, timeout: Duration) -> Result<()> {
+    let first = base("interact")?;
+    let disk = format!("{first}.img");
+    verify(qemu, timeout, Some(0), &first, &disk, Some(0))?;
+    for i in 1..=2 {
+        verify(qemu, timeout, Some(0), &base("restart")?, &disk, Some(i))?;
+    }
+    println!("PASS desktop input and two restarts");
+    Ok(())
+}
+fn verify(
+    qemu: &OsStr,
+    timeout: Duration,
+    hold: Option<u64>,
+    name: &str,
+    disk: &str,
+    trial: Option<u8>,
+) -> Result<()> {
     let log = format!("{name}.log");
     println!("Serial log {log}");
-    let mut cmd = machine(qemu, &name);
+    let mut cmd = machine(qemu, name);
+    attach_notes(&mut cmd, disk)?;
     cmd.args(["-display", "none"]);
     if hold.is_some() {
         cmd.args(["-qmp", "stdio"])
@@ -120,7 +177,16 @@ pub fn check(qemu: &OsStr, timeout: Duration, hold: Option<u64>) -> Result<()> {
     if let Some(seconds) = hold {
         let mut monitor = Monitor::connect(&mut vm.0)?;
         monitor.inspect_idle()?;
-        monitor.capture(&name, dims)?;
+        let text = fs::read_to_string(&log)?;
+        let (usable, free) = boot_log::memory(text.lines().nth(3).ok_or("no memory log")?)?;
+        let mut scene =
+            crate::interaction::Scene::new(dims, usable, free, trial.unwrap_or_default());
+        let clock = scene.check(&mut monitor, name)?;
+        if trial == Some(0) {
+            scene.exercise(&mut monitor, name)?;
+        } else if trial.is_some() {
+            scene.check_focus(&mut monitor, name)?;
+        }
         if seconds > 0 {
             let since = Instant::now();
             let duration = Duration::from_secs(seconds);
@@ -137,7 +203,10 @@ pub fn check(qemu: &OsStr, timeout: Duration, hold: Option<u64>) -> Result<()> {
                 }
             }
             monitor.inspect_idle()?;
-            monitor.capture(&format!("{name}-end"), dims)?;
+            let after = scene.check(&mut monitor, &format!("{name}-end"))?;
+            if seconds >= 3 && clock == after {
+                return Err("Guest uptime did not advance".into());
+            }
             println!(
                 "Idle check passed after {} seconds",
                 since.elapsed().as_secs()

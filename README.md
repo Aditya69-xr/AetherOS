@@ -1,56 +1,47 @@
-# Aether OS · first boot
+# Aether OS 0.3.0 · Desktop preview
 
-Double-click **Run-Aether.cmd** to open the current build on Windows. A normal QEMU window should show the Aether mark, kernel version, actual screen dimensions and **READY**. You can resize, minimise and close it. The first launch on a new checkout runs setup.
+Double-click **Run-Aether.cmd** on Windows. The Aether splash gives way to a working desktop in QEMU. Click inside the guest to capture input. **Ctrl + Alt + G** releases it to Windows. Close the QEMU window when done. Open one instance per checkout.
 
-## What READY means
-The Rust kernel has taken control, initialised serial output, validated its display, drawn the frame and entered idle. The still screen is intentional. M1 has no keyboard or mouse input, desktop apps, file saving or network. Closing QEMU ends the guest. Your Windows installation remains the host.
+## Try it
 
-The v3 HTML file is a design reference for future workspaces. The window launched above boots the x86-64 image from `target\aether\aether.img`. The VM has one virtual CPU and 256 MiB RAM. BIOS, software emulation and a disposable snapshot allow testing without changing boot settings.
+1. Type a line in Study. Press **Ctrl + S** and wait for **Saved to disk**. Click the Terminal window, type `help`, then press Enter.
+2. Drag Notes by its title bar. Resize from the lower-right grip or click **Tile**. Use the square control to restore a tiled or maximised window.
+3. Press **Alt + 3** for Focus. Write and save a second note. **Alt + F** opens Files, where selecting Study.txt takes you back to the first note.
+4. Press **Alt + S**, choose Dusk and click **Save layout**. Reopen QEMU to resume. Settings itself closes on restart. Terminal starts fresh. **Reset layout** restores the defaults at the next boot and leaves saved notes alone.
 
-## Build from source
+| Action | Controls |
+| --- | --- |
+| Launcher | F1, the grid or right mouse button. Choose 1–4 or click. Esc dismisses. |
+| Workspace | Alt + 1, 2, 3 for Study, Build, Focus |
+| Open | Alt + N for Notes, T for Terminal, F for Files or S for Settings |
+| Window | Tab to cycle, Alt + H to hide, Alt + X to maximise or restore, Alt + W to close, Alt + L to tile |
+| Memory | Alt + M or click Memory. The clock measures guest uptime. |
+| Edit | Arrows, Home, End, Delete, Backspace. Ctrl + A selects all. Ctrl + C, X and V use the guest clipboard. Ctrl + Z and Y undo and redo. |
+| Notes | Ctrl + S saves this note. Ctrl + R restores the saved copy. Closing a note keeps its edits until the VM exits. |
+| Terminal | `help`, `fetch`, `mem`, `uptime`, `echo hello`, `clear`, `notes`, `files`, `settings`, `study`, `build`, `focus`. Up recalls the last command. |
+| Settings | 1–3 select wallpapers. Click pointer speed to switch between 1× and 2×. Ctrl + S saves the layout. |
 
-Use a writable folder on 64-bit Windows with PowerShell 5.1 or later, curl and 7-Zip. An existing QEMU installation can replace the need for 7-Zip. Setup downloads missing components on first use. Allow several GB of free space for the local tools and build cache. Keep the extracted files together.
+## Your data
+
+The launcher keeps a 1 MiB virtual disk in `data/notes.img` beside this README. Back up that file with QEMU closed. Rebuilds leave it in place. Save each workspace's note separately. **Unsaved changes are lost when QEMU closes.** If the status says RAM only or Saved in RAM, that session has no persistent storage. Keep the original disk if a volume error occurs.
+
+There are three notes of up to 8,192 ASCII characters each. The input layout is US English. Files lists only those notes. The disk is unencrypted and may contain previous versions. Keep sensitive data out of the preview. The terminal supports the built-ins above. The current apps share kernel privilege. An app bug can stop the entire guest.
+
+## Build and verify
+
+Use a writable directory on 64-bit Windows with PowerShell 5.1 or later, curl and 7-Zip. An existing QEMU installation can substitute for the extractor. A fresh checkout downloads missing tools and packages and needs several GB for the build cache. **Build-Aether.cmd** runs setup, tests and two cold boots, then opens the desktop. **Run-Aether.cmd** reuses an existing build or starts setup if needed.
 
 ```powershell
-Set-Location -LiteralPath 'C:\workspace\AetherOS'
 .\dev.ps1 doctor
 .\setup.ps1 -Headless
+.\dev.ps1 lint
+.\dev.ps1 interact
+.\dev.ps1 soak -DurationSeconds 120
 .\dev.ps1 launch
 ```
 
-**Build-Aether.cmd** runs setup, tests and two independent boots before opening the window. **Run-Aether.cmd** reuses an existing image. Use `.\dev.ps1 run` after editing code to rebuild before opening the VM.
+Use `.\dev.ps1 run` after edits to rebuild and open the desktop. The scripts configure Rust and QEMU locally under `.tools` and restore the invoking environment. Bare rustup or cargo may use a different toolchain home. Close QEMU before rebuilding.
 
-| Command | What it does |
-| --- | --- |
-| `.\dev.ps1 doctor` | Report tools, targets, components and display backends without installing anything |
-| `.\dev.ps1 check` | Run the serial parser fixtures offline after setup |
-| `.\dev.ps1 test` | Run the host tests and setup simulations |
-| `.\dev.ps1 lint` | Check Rust formatting and both host and guest Clippy targets |
-| `.\dev.ps1 build` | Build the ELF, then create the raw BIOS image |
-| `.\dev.ps1 smoke -TimeoutSeconds 45` | Build and verify two new headless guests |
-| `.\dev.ps1 capture` | Boot, verify the halted CPU and each RGB pixel, then save a PNG |
-| `.\dev.ps1 soak -DurationSeconds 60` | Check the idle guest for a chosen interval, with before and after captures |
+The x86-64 Rust kernel boots in a BIOS virtual machine with one emulated CPU, 256 MiB RAM and no network, host shares or attached physical drives. Only use the image in QEMU. The original HTML file is an early design reference. The live interface is drawn in Rust inside the guest.
 
-The pinned GNU toolchain, Cargo cache and extracted QEMU live under `.tools`. The scripts restore the caller's environment on exit. Run them directly instead of invoking unconfigured rustup proxies in this directory. The `rust-toolchain.toml` pin also applies to a manual `cargo` invocation, which can install Rust in the caller's own rustup home.
-
-## Using the M1 backup
-
-Extract the ZIP before opening the project. The backup includes the verified guest image, source, SHA-256 list and an evidence folder with serial logs, timing samples, test results and real guest captures. Rust and QEMU binaries stay out of the archive. On this laptop, the already configured checkout is the fastest way to run Aether.
-
-To boot the packaged image directly on another Windows machine with QEMU on PATH, open PowerShell in the extracted AetherOS folder and run the command below. This uses the included disk in snapshot mode and sends COM1 to the terminal. Close the QEMU window to stop it.
-
-```powershell
-qemu-system-x86_64.exe -machine pc -accel tcg -smp 1 -m 256M -vga std -nic none -no-reboot -no-shutdown -monitor none -serial stdio -drive 'file=target/aether/aether.img,format=raw,if=ide,snapshot=on'
-```
-
-## Find your way around
-
-- [Boot results and troubleshooting](docs/boot.md)
-- [Tests and evidence](docs/testing.md)
-- [Architecture and roadmap](docs/architecture.md)
-- [Design decisions](docs/decisions.md)
-- [Tools, libraries and font licences](docs/licenses.md)
-- [Desktop concept](docs/desktop.md)
-- [Handoff for the next session](docs/agent-status.md)
-
-The smallest next step is M2 host tests for a physical memory map with holes, misaligned regions and reserved pages. The active build stops at M1. Keep all testing in QEMU and use only project-generated virtual images.
+See [verification](docs/testing.md), [boot records](docs/boot.md), [architecture and milestones](docs/architecture.md) and [licences](docs/licenses.md).

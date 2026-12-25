@@ -1,0 +1,8 @@
+[package]
+name = "desktop"
+version.workspace = true
+edition = "2021"
+publish = false
+
+[build-dependencies]
+fontdue = { version = "=0.9.3", default-features = false, features = ["std"] }

@@ -14,7 +14,9 @@ The Aether kernel, renderer and host utilities in this repository are Rust. The 
 
 ## Fonts and artwork
 
-Aether's kernel uses the project's original 5×7 bitmap alphabet with additional glyphs for the status text. The mark and contour lines are drawn using integer arithmetic, based on the owner's v3 visual reference. No external image or font is loaded by the kernel.
+The early splash uses the original bitmap alphabet. The desktop bundles [Lato Regular and Bold](https://github.com/google/fonts/tree/main/ofl/lato) by Łukasz Dziedzic under [SIL Open Font License 1.1](../crates/desktop/assets/OFL.txt). The host build uses fontdue 0.9.3 to rasterise the US ASCII subset. The guest renders those glyphs from the compiled atlas. The Aether mark, icons, and the three wallpapers are drawn in Rust.
+
+The kernel uses [x86_64](https://docs.rs/crate/x86_64/0.15.5) for architecture support and [linked_list_allocator](https://docs.rs/crate/linked_list_allocator/0.10.6) for its fixed heap. Both packages offer MIT and Apache 2.0 terms. See the manifest inventory below.
 
 The external bootloader dependency tree includes `noto-sans-mono-bitmap` 0.1.6 and 0.2.0. The crate code is MIT. The [underlying Noto Sans Mono typeface](https://github.com/google/fonts/tree/main/ofl/notosansmono) uses the SIL Open Font License. Bootloader framebuffer and serial logging are disabled in the image configuration. Earlier BIOS stages can still display startup messages.
 
