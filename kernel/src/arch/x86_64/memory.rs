@@ -11,7 +11,7 @@ use x86_64::{
 };
 
 const BASE: u64 = 0x4444_0000_0000;
-pub const HEAP_BYTES: usize = 24 * 1024 * 1024;
+pub const HEAP_BYTES: usize = 48 * 1024 * 1024;
 #[global_allocator]
 static HEAP: LockedHeap = LockedHeap::empty();
 
@@ -19,7 +19,8 @@ pub fn used() -> usize {
     HEAP.lock().used()
 }
 
-struct Pool(Frames<8192>);
+// Cover 8 GiB of address space, including RAM remapped above the PCI gap.
+struct Pool(Frames<32768>);
 // SAFETY: a single pool is constructed once from the bootloader's usable map.
 // Every bit is cleared on allocation, and no mapped frame is returned to it.
 unsafe impl FrameAllocator<Size4KiB> for Pool {
@@ -39,6 +40,8 @@ impl Memory {
 }
 
 /// Called exactly once, with interrupts disabled and exclusive page-table access.
+// The boot stack is 4 MiB; the early frame bitmap is built before the heap exists.
+#[allow(clippy::large_unopt_stack_frames)]
 pub unsafe fn init(map: &[MemoryRegion], offset: u64) -> Result<Memory, &'static str> {
     let mut pool = Pool(Frames::empty());
     pool.0.initialize(map.iter().map(|r| Region {

@@ -31,7 +31,8 @@ fn machine(qemu: &OsStr, name: Option<&str>) -> Command {
     let ram = match std::env::var("AETHER_RAM").as_deref() {
         Ok("256") => "256M",
         Ok("2048") => "2048M",
-        _ => "1024M",
+        Ok("1024") => "1024M",
+        _ => "4096M",
     };
     cmd.args([
         "-rtc",
@@ -224,7 +225,8 @@ fn verify(
             let mb = match std::env::var("AETHER_RAM").as_deref() {
                 Ok("256") => 256,
                 Ok("2048") => 2048,
-                _ => 1024,
+                Ok("1024") => 1024,
+                _ => 4096,
             };
             if !(mb - 32..=mb).contains(&(usable >> 20)) {
                 return Err("unexpected frame capacity".into());

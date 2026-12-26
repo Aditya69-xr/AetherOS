@@ -1,5 +1,5 @@
 //! Bounded flat directories for the /tmp and /home mounts.
-use alloc::{collections::BTreeMap, string::String};
+use alloc::{collections::BTreeMap, string::String, vec::Vec};
 #[derive(Default, Clone)]
 pub(super) struct Files(BTreeMap<String, String>);
 type Result<T> = core::result::Result<T, &'static str>;
@@ -47,6 +47,9 @@ impl Files {
 
     pub fn len(&self) -> usize {
         self.0.len()
+    }
+    pub fn names(&self) -> Vec<&str> {
+        self.0.keys().map(String::as_str).collect()
     }
     pub fn list(&self) -> String {
         if self.0.is_empty() {

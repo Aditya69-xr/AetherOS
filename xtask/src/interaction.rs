@@ -103,6 +103,10 @@ impl Scene {
         self.key(m, "alt-t", Key::Alt(b't'))?;
         self.command(m, "cat /home/x")?;
         self.check(m, &format!("{name}-home-read"))?;
+        self.key(m, "alt-f", Key::Alt(b'f'))?;
+        self.key(m, "right", Key::Right)?;
+        self.key(m, "1", Key::Text(b'1'))?;
+        self.check(m, &format!("{name}-home-preview"))?;
         Ok(())
     }
     pub fn exercise(&mut self, m: &mut Monitor, name: &str) -> Result<()> {

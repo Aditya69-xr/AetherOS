@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 extern crate alloc;
 mod editor;
+mod files;
 mod gxsink;
 pub mod input;
 mod paint;
@@ -46,6 +47,7 @@ struct Workspace {
     win: [Window; 4],
     order: Vec<usize>,
     note: Editor,
+    explorer: files::Explorer,
     terminal: Terminal,
 }
 impl Workspace {
@@ -55,6 +57,7 @@ impl Workspace {
             win: [Window::default(); 4],
             order: Vec::new(),
             note: Editor::default(),
+            explorer: Default::default(),
             terminal: Terminal::new(id == 1 && w >= 1080 && h >= 650),
         };
         let note_w = ((w - DOCK) * 49 / 100).max(400);
@@ -141,6 +144,9 @@ pub enum Damage {
 pub struct Desktop {
     canvas: Canvas,
     background: Vec<u32>,
+    lower: Vec<u32>,
+    lower_valid: bool,
+    translating: bool,
     w: i32,
     h: i32,
     spaces: [Workspace; 3],
@@ -183,6 +189,9 @@ impl Desktop {
         Self {
             canvas: Canvas::new(w, h),
             background,
+            lower: alloc::vec![0;(w*h) as usize],
+            lower_valid: false,
+            translating: false,
             w,
             h,
             spaces: core::array::from_fn(|i| Workspace::new(w, h, i)),
@@ -286,12 +295,16 @@ impl Desktop {
             self.refresh(rect(self.w - 268, TOP, 268, 130))
         }
         if self.dirty || (self.memory && clock) {
+            self.lower_valid = false;
             self.area = None;
             self.moved = None;
             self.paint(rect(0, 0, self.w, self.h));
             self.dirty = false;
             Damage::Full
         } else if let Some(r) = self.area.take() {
+            if self.moved.is_none() {
+                self.lower_valid = false
+            }
             if let Some((from, to)) = self.moved.take() {
                 self.move_surface(r, from.inset(8), to.inset(8))
             } else {
@@ -440,6 +453,8 @@ impl Desktop {
         self.dirty = true;
     }
     fn clear_sessions(&mut self) {
+        self.lower_valid = false;
+        self.lower.fill(0);
         for ws in &mut self.spaces {
             ws.terminal = Terminal::new(false)
         }
@@ -595,13 +610,21 @@ impl Desktop {
                 None
             };
             self.refresh(damaged.unwrap_or(rect(r.x, r.y + TITLEBAR, r.w, r.h - TITLEBAR)));
-            if active == Some(NOTES) && self.spaces[self.space].order.contains(&FILES) {
+            if (active == Some(NOTES) || k == Enter)
+                && self.spaces[self.space].order.contains(&FILES)
+            {
                 self.refresh(self.spaces[self.space].win[FILES].r)
             }
         } else {
             self.dirty = true
         }
         self.drag = None;
+        if k == ShiftCtrl(b's') {
+            self.open(SETTINGS);
+            self.request_layout(false);
+            self.dirty = true;
+            return;
+        }
         match k {
             Alt(n @ b'1'..=b'3') => self.workspace((n - b'1') as usize),
             Alt(b'n') => self.open(NOTES),
@@ -665,8 +688,11 @@ impl Desktop {
                         }
                     }
                     FILES => {
-                        if let Text(n @ b'1'..=b'3') = k {
-                            self.workspace((n - b'1') as usize);
+                        if let Some(i) =
+                            s.explorer
+                                .key(k, s.win[FILES].r, self.home.as_ref(), &self.scratch)
+                        {
+                            self.workspace(i);
                             self.open(NOTES)
                         }
                     }
@@ -927,11 +953,10 @@ impl Desktop {
                 }
             }
             FILES => {
-                for i in 0..3 {
-                    if file_row(r, i).contains(x, y) {
+                if let Some(k) = s.explorer.click(r, x, y) {
+                    if let Some(i) = s.explorer.key(k, r, self.home.as_ref(), &self.scratch) {
                         self.workspace(i);
                         self.open(NOTES);
-                        break;
                     }
                 }
             }
@@ -982,9 +1007,6 @@ fn dock(a: usize, h: i32) -> Rect {
 }
 fn menu_item(a: usize) -> Rect {
     rect(94, 114 + a as i32 * 45, 252, 41)
-}
-fn file_row(r: Rect, i: usize) -> Rect {
-    rect(r.x + 18, r.y + 99 + i as i32 * 48, r.w - 36, 43)
 }
 fn theme_row(r: Rect, i: usize) -> Rect {
     rect(

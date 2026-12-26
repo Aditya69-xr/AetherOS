@@ -4,7 +4,7 @@ param(
     [ValidateRange(1,600)][int]$TimeoutSeconds = 45,
     [ValidateRange(1,7200)][int]$DurationSeconds = 60,
     [ValidateSet('720','900','1080')][string]$Display = '900',
-    [ValidateSet('256','1024','2048')][string]$Ram = '1024'
+    [ValidateSet('256','1024','2048','4096')][string]$Ram = '4096'
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\scripts\environment.ps1"

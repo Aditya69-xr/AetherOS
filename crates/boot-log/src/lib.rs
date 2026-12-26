@@ -73,7 +73,7 @@ pub fn memory(line: &str) -> Result<(usize, usize), &'static str> {
     let (usable, free) = (parse(usable)?, parse(free)?);
     if !usable.is_multiple_of(4096)
         || !free.is_multiple_of(4096)
-        || usable > 2048 * 1024 * 1024
+        || usable > 4096 * 1024 * 1024
         || usable.saturating_sub(free) < 24 * 1024 * 1024
     {
         return Err("inconsistent frame counts");

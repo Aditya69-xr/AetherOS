@@ -69,7 +69,7 @@ def machine(resolver):
     qemu = ROOT / ".tools/qemu/qemu-system-x86_64.exe"
     if not qemu.is_file() or not (ROOT / "target/aether/aether.img").is_file():
         raise FileNotFoundError("Run setup.ps1 -Headless first")
-    return [str(qemu), "-machine", "pc", "-accel", "tcg", "-smp", "1", "-m", "1024M",
+    return [str(qemu), "-machine", "pc", "-accel", "tcg", "-smp", "1", "-m", "4096M",
             "-vga", "std", "-rtc","base=localtime", "-fw_cfg", "name=opt/aether/display,string=" + RESOLVERS[resolver],
             "-nic", "none", "-monitor", "none", "-parallel", "none", "-no-reboot",
             "-serial", "null", "-serial", "stdio", "-drive",

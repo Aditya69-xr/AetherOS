@@ -10,7 +10,7 @@ static WRITE: AtomicUsize = AtomicUsize::new(0);
 static READ: AtomicUsize = AtomicUsize::new(0);
 
 fn input(offset: u16) -> u8 {
-    // SAFETY: this module exclusively owns QEMU COM2.
+    // SAFETY: this module exclusively owns COM2.
     unsafe { Port::<u8>::new(PORT + offset).read() }
 }
 fn out(offset: u16, b: u8) {
@@ -39,10 +39,44 @@ pub struct Channel {
     invalid: bool,
 }
 impl Channel {
-    pub fn open() -> Option<Self> {
+    // Only the separate VirtualBox Reader profile provisions COM2.
+    // A missing helper must leave the desktop usable offline.
+    pub fn virtualbox() -> Option<(Self, &'static str)> {
+        if input(5) == 255 {
+            return None;
+        }
+        out(7, 0x5a);
+        if input(7) != 0x5a {
+            return None;
+        }
+        Self::configure();
+        for b in b"GX2\n" {
+            out(0, *b)
+        }
+        let until = super::devices::ticks() + 300;
+        while super::devices::ticks() < until {
+            if input(5) & 1 != 0 {
+                let resolver = match input(0) {
+                    b'R' => "Cloudflare",
+                    b'G' => "Google",
+                    _ => return None,
+                };
+                out(0, b'!');
+                out(1, 1);
+                super::devices::enable_reader_irq();
+                return Some((Self::default(), resolver));
+            }
+            super::devices::sleep()
+        }
+        None
+    }
+    fn configure() {
         for (reg, b) in [(1, 0), (3, 128), (0, 1), (1, 0), (3, 3), (2, 7), (4, 11)] {
             out(reg, b)
         }
+    }
+    pub fn open() -> Option<Self> {
+        Self::configure();
         if input(5) == 255 {
             return None;
         }

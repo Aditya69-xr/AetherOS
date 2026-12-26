@@ -33,7 +33,12 @@ fn main() {
                 (size as i32 - m.height as i32 - m.ymin) as i8 as u8,
                 m.advance_width.round() as u8,
             ]);
-            pixels.extend_from_slice(&p);
+            // Preserve the glyph geometry, slightly lift edge coverage for
+            // light text on the dark UI. No runtime floating point work.
+            pixels.extend(p.into_iter().map(|a| {
+                let n = u32::from(a);
+                (n + n * (255 - n) / 768) as u8
+            }));
         }
     }
     let dir = PathBuf::from(env::var_os("OUT_DIR").unwrap());

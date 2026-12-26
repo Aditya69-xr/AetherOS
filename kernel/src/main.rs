@@ -13,7 +13,7 @@ use framebuffer::{Format, Screen};
 
 const CONFIG: bootloader_api::BootloaderConfig = {
     let mut c = bootloader_api::BootloaderConfig::new_default();
-    c.kernel_stack_size = 1024 * 1024;
+    c.kernel_stack_size = 4 * 1024 * 1024;
     c.mappings.physical_memory = Some(bootloader_api::config::Mapping::Dynamic);
     c
 };
@@ -130,6 +130,11 @@ fn boot(info: &'static mut BootInfo) -> ! {
         channel =
             Some(arch::x86_64::reader::Channel::open().unwrap_or_else(|| fail("reader channel")));
         desk.enable_reader(resolver)
+    } else if notebook.is_none() {
+        if let Some((ch, resolver)) = arch::x86_64::reader::Channel::virtualbox() {
+            channel = Some(ch);
+            desk.enable_reader(resolver);
+        }
     }
     let mut keyboard = Keyboard::default();
     let mut mouse = Mouse::default();

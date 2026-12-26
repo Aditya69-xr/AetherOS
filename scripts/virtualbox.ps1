@@ -1,4 +1,4 @@
-param([switch]$PrepareOnly)
+param([switch]$PrepareOnly,[switch]$Reader,[switch]$Workspace)
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 $exe=Join-Path $env:ProgramFiles 'Oracle\VirtualBox\VBoxManage.exe'
@@ -11,6 +11,9 @@ function Invoke-AetherVBox {
 }
 $hash=(Get-FileHash -LiteralPath $image -Algorithm SHA256).Hash
 $name='Aether OS - '+$hash.Substring(0,10)
+if($Workspace -and $Reader){throw 'Reader cannot mount a workspace disk.'}
+if($Workspace){$name='Aether Workspace - '+$hash.Substring(0,10)}
+if($Reader){ $name='Gxsink Reader - '+$hash.Substring(0,10) }
 $folder=Join-Path $root 'virtual-machines'
 $vm=Join-Path $folder $name
 $marker=Join-Path $vm 'machine.id'
@@ -26,16 +29,37 @@ if (!(Test-Path -LiteralPath $marker)) {
     $file=[IO.File]::OpenWrite($raw)
     try { if($file.Length -gt 16MB){throw 'Unexpected image size'}; $file.SetLength(16MB) } finally {$file.Dispose()}
     Invoke-AetherVBox convertfromraw $raw $vdi --format VDI
-    Invoke-AetherVBox modifyvm $id --memory 1024 --cpus 1 --graphicscontroller vboxvga --vram 32 --nic1 none --mouse ps2 --keyboard ps2 --boot1 disk --boot2 none --boot3 none --boot4 none --ioapic on --uart1 0x3f8 4 --uartmode1 disconnected --clipboard-mode disabled --drag-and-drop disabled --audio-enabled off --rtc-use-utc off
+    Invoke-AetherVBox modifyvm $id --memory 4096 --cpus 1 --graphicscontroller vboxvga --vram 32 --nic1 none --mouse ps2 --keyboard ps2 --boot1 disk --boot2 none --boot3 none --boot4 none --ioapic on --uart1 0x3f8 4 --uartmode1 disconnected --clipboard-mode disabled --drag-and-drop disabled --audio-enabled off --rtc-use-utc off
     Invoke-AetherVBox storagectl $id --name IDE --add ide --controller PIIX4
     Invoke-AetherVBox storageattach $id --storagectl IDE --port 0 --device 0 --type hdd --medium $vdi
+    if($Workspace){
+        $seed=Join-Path $vm 'empty.raw'
+        $volume=Join-Path $vm 'workspace.vdi'
+        $stream=[IO.File]::Open($seed,[IO.FileMode]::CreateNew,[IO.FileAccess]::Write)
+        try {
+            $stream.SetLength(1MB)
+            $header=[Text.Encoding]::ASCII.GetBytes('AETHER-NOTES-V1')
+            $stream.Write($header,0,$header.Length)
+        } finally {$stream.Dispose()}
+        Invoke-AetherVBox convertfromraw $seed $volume --format VDI
+        Invoke-AetherVBox storageattach $id --storagectl IDE --port 0 --device 1 --type hdd --medium $volume
+        Invoke-AetherVBox setextradata $id VBoxInternal/Devices/piix3ide/0/Config/PrimarySlave/SerialNumber AETHERNOTES01
+    }
     Invoke-AetherVBox setextradata $id CustomVideoMode1 1280x720x32
     Set-Content -LiteralPath $marker -Value $id -Encoding ascii
 }
 $id=([guid](Get-Content -Raw -LiteralPath $marker).Trim()).ToString()
 $info=Invoke-AetherVBox showvminfo $id --machinereadable
-if ($info -notcontains ('name="'+$name+'"') -or $info -match '^nic\d+="(?!none")' -or $info -notcontains 'clipboard="disabled"' -or $info -notcontains 'draganddrop="disabled"' -or $info -match '^SharedFolderName') {
+if ($info -notcontains 'memory=4096' -or $info -notcontains ('name="'+$name+'"') -or $info -match '^nic\d+="(?!none")' -or $info -notcontains 'clipboard="disabled"' -or $info -notcontains 'draganddrop="disabled"' -or $info -match '^SharedFolderName') {
     throw 'VM settings changed. Check the identity, network and sharing configuration.'
 }
+$media=@($info | Where-Object {$_ -match '^"IDE-\d+-\d+"=' -and $_ -notmatch '="none"$'} | ForEach-Object {$_.Replace('\\','\')})
+if (@($info | Where-Object {$_ -match '^storagecontrollername'}).Count -ne 1 -or
+    $media.Count -ne (1+[int]$Workspace.IsPresent) -or
+    $media -notcontains ('"IDE-0-0"="'+(Join-Path $vm 'boot.vdi')+'"') -or
+    ($Workspace -and $media -notcontains ('"IDE-0-1"="'+(Join-Path $vm 'workspace.vdi')+'"'))) {
+    throw 'Unexpected virtual disk configuration.'
+}
 Write-Output "$name ($id)"
+if ($Reader -and !$PrepareOnly) {throw "Use Run-VirtualBox-Reader.cmd for this profile."}
 if (!$PrepareOnly -and $info -contains 'VMState="poweroff"') { Invoke-AetherVBox startvm $id --type gui }

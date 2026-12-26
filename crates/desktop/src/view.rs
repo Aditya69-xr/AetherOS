@@ -16,6 +16,7 @@ impl Desktop {
                 .data
                 .copy_within(src..src + from.w as usize, dst);
         }
+        self.translating = self.lower_valid;
         for r in [
             rect(area.x, area.y, area.w, to.y - area.y),
             rect(area.x, to.y + to.h, area.w, area.y + area.h - to.y - to.h),
@@ -26,6 +27,7 @@ impl Desktop {
                 self.paint(r)
             }
         }
+        self.translating = false;
     }
     pub(super) fn paint(&mut self, damage: Rect) {
         let (w, h) = (self.w, self.h);
@@ -70,7 +72,12 @@ impl Desktop {
             for y in damage.y..damage.y + damage.h {
                 let i = (y * w + damage.x) as usize;
                 let range = i..i + damage.w as usize;
-                c.data[range.clone()].copy_from_slice(&self.background[range]);
+                let src = if self.translating && y >= TOP {
+                    &self.lower
+                } else {
+                    &self.background
+                };
+                c.data[range.clone()].copy_from_slice(&src[range]);
             }
         }
         if damage.y < TOP {
@@ -140,7 +147,7 @@ impl Desktop {
             c.dot(w - 95, 25, 4, MINT);
             clock(c, self.rtc, self.stats.seconds.saturating_sub(self.sync_at));
         }
-        if damage.x < DOCK + 16 {
+        if !self.translating && damage.x < DOCK + 16 {
             let dy = dock_y(h);
             let panel = rect(9, dy, 54, 313);
             c.round(panel, 15, 0x38404b);
@@ -198,6 +205,20 @@ impl Desktop {
                 continue;
             }
             let focused = Some(a) == active;
+            if self.translating && !focused {
+                continue;
+            }
+            // Snapshot the complete stack beneath the moving client only on
+            // title press. Each move restores newly exposed pixels directly.
+            if focused
+                && damage == rect(0, 0, w, h)
+                && self.drag.is_some_and(|drag| drag.app == a && !drag.resize)
+                && !self.menu
+                && !self.memory
+            {
+                self.lower.copy_from_slice(&c.data);
+                self.lower_valid = true;
+            }
             let r = win.r;
             let hit = r.inset(-19).intersect(damage);
             if hit.w == 0 || hit.h == 0 {
@@ -208,7 +229,9 @@ impl Desktop {
             match a {
                 NOTES => note(c, r, &mut s.note, self.space, focused),
                 TERM => super::terminal::draw(c, r, &s.terminal, focused, !s.note.persistent),
-                FILES => files(c, r, &lengths),
+                FILES => s
+                    .explorer
+                    .draw(c, r, &lengths, self.home.as_ref(), &self.scratch),
                 SETTINGS => settings(c, r, self.theme, self.speed, self.status),
                 _ => (),
             }
@@ -517,31 +540,6 @@ fn note(c: &mut Canvas, r: Rect, e: &mut Editor, space: usize, active: bool) {
     c.center(save, "Save", BOLD, BAR)
 }
 
-fn files(c: &mut Canvas, r: Rect, lens: &[usize]) {
-    c.text(r.x + 22, r.y + 59, "Session files", TITLE, TEXT);
-    for (i, name) in SPACES.iter().enumerate() {
-        let b = file_row(r, i);
-        c.round(b, 7, 0x1b3340);
-        icon(c, NOTES, b.x + 9, b.y + 8);
-        c.text(b.x + 49, b.y + 11, &format!("{name}.txt"), BODY, TEXT);
-        c.text(
-            b.x + b.w - 95,
-            b.y + 13,
-            &format!("{} bytes", lens[i]),
-            SMALL,
-            DIM,
-        );
-    }
-    if r.h >= 298 {
-        c.text(
-            r.x + 23,
-            r.y + 254,
-            "Open a note. Ctrl + S to save.",
-            SMALL,
-            MINT,
-        );
-    }
-}
 fn settings(c: &mut Canvas, r: Rect, theme: usize, speed: i32, status: &str) {
     c.text(r.x + 22, r.y + 53, "Wallpaper", HEAD, TEXT);
     for (i, name) in ["Graphite", "Dusk", "Slate"].iter().enumerate() {

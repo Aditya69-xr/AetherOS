@@ -1,4 +1,4 @@
-"""Optional Windows QEMU comparison. Supply the archived 0.6 BIOS image.
+"""Optional Windows QEMU comparison. Supply the archived 0.7 BIOS image.
 Run with Python 3.11+ from the repository after building the current image.
 No personal disks or host-facing sockets. A temporary directory holds captures.
 """
@@ -13,7 +13,7 @@ import time
 
 QEMU = Path(".tools/qemu/qemu-system-x86_64.exe").resolve(strict=True)
 CURRENT = Path("target/aether/aether.img").resolve(strict=True)
-OLD_HASH = "c864919b2e7276930887aa78058f5bf9496b47a7cbd34cc44e4e0add80c89ca5"
+OLD_HASH = "a4127af66511e00ccba81aac9997f3e23d64d14880916623859dae2d67eba77f"
 
 
 def measure(image, drag=False):
@@ -21,7 +21,7 @@ def measure(image, drag=False):
         folder = Path(tmp)
         vm = subprocess.Popen([
             QEMU, "-display", "none", "-machine", "pc", "-smp", "1",
-            "-accel", "tcg", "-m", "1024M", "-vga", "std", "-nic", "none",
+            "-accel", "tcg", "-m", "1024M" if image != CURRENT else "4096M", "-vga", "std", "-nic", "none",
             "-fw_cfg", "name=opt/aether/display,string=9",
             "-no-reboot", "-monitor", "none", "-serial", "file:boot.log",
             "-parallel", "none", "-qmp", "stdio",
@@ -114,8 +114,8 @@ def measure(image, drag=False):
 if __name__ == "__main__":
     previous = Path(sys.argv[1]).resolve(strict=True)
     if hashlib.sha256(previous.read_bytes()).hexdigest() != OLD_HASH:
-        raise ValueError("expected archived 0.6 image")
-    for version, path in [("0.6", previous), ("0.7", CURRENT)]:
+        raise ValueError("expected archived 0.7 image")
+    for version, path in [("0.7", previous), ("0.8", CURRENT)]:
         drag = "--drag" in sys.argv
         values = measure(path, drag)
         print(version, "Drag" if drag else "Enter", "to changed PPM (ms)", values, "median", statistics.median(values), flush=True)

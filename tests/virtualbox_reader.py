@@ -1,0 +1,78 @@
+"""Explicit live integration test. Use a powered-off Reader instance only."""
+import runpy
+from pathlib import Path
+import threading
+import time
+import traceback
+import sys
+
+root=Path(__file__).resolve().parents[1]
+vb=runpy.run_path(str(root/"reader/virtualbox.py"))
+manage=vb["manage"]
+vm=vb["prepare"]()
+started=threading.Event()
+ready=threading.Event()
+delivered=threading.Event()
+seen=[]
+failures=[]
+output=root/"target/vbox"
+output.mkdir(parents=True,exist_ok=True)
+
+
+def request(url, provider):
+    seen.append(url)
+    if seen != [b"https://example.com"]:
+        return b"DENIED"
+    result=vb["READER"]["document"](url,provider)
+    if result.startswith(b"TLSv1.") and b"|Example Domain|" in result:
+        ready.set()
+    return result
+
+
+def start():
+    try:
+        vb["serve"](vm,"cloudflare",True,request,delivered,started)
+    except BrokenPipeError:
+        pass
+    except Exception as error:
+        traceback.print_exc()
+        failures.append(error)
+
+
+def control(*args):
+    manage("controlvm",vm,*args)
+
+
+def screen(name):
+    control("screenshotpng",str(output/(name+".png")))
+
+
+thread=threading.Thread(target=start,daemon=True)
+thread.start()
+try:
+    while not started.wait(.5):
+        if failures:
+            raise RuntimeError("startup failed")
+    time.sleep(6)
+    screen("reader-start")
+    assert not failures and not seen
+    control("keyboardputscancode","1d","26","a6","9d")
+    time.sleep(.45)
+    control("keyboardputstring","example.com")
+    time.sleep(.7)
+    screen("reader-typed")
+    assert not seen
+    control("keyboardputscancode","1c","9c")
+    if not ready.wait(18) or not delivered.wait(25):
+        screen("reader-error")
+        raise RuntimeError(f"Page unavailable. Requests={len(seen)}")
+    time.sleep(.8)
+    screen("reader-live")
+    control("keyboardputscancode","02","82")
+    time.sleep(.4)
+    assert not failures and seen==[b"https://example.com"]
+    print("PASS VirtualBox live Example Domain, acknowledged by guest, no extra requests")
+finally:
+    if started.is_set() and 'VMState="running"' in manage("showvminfo",vm,"--machinereadable"):
+        control("poweroff")
+    thread.join(3)
