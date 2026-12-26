@@ -219,7 +219,7 @@ impl Monitor {
         };
         std::fs::remove_file(ppm)?;
         self.send(json!({"execute":"screendump","arguments":{"filename":png,"format":"png"}}))?;
-        println!("Matched desktop except live uptime. QEMU capture {png}");
+        println!("Matched desktop except live clock. QEMU capture {png}");
         Ok(clock)
     }
 }
@@ -238,7 +238,7 @@ fn verify(ppm: &[u8], (w, h): (usize, usize), expected: &[u8]) -> Result<()> {
     }
     for y in 0..h {
         let start = y * w * 3;
-        // Only the independently ticking uptime digits can differ.
+        // Only the independently ticking clock digits can differ.
         let end = start + 3 * if (14..38).contains(&y) { w - 85 } else { w };
         if let Some(i) = data[start..end]
             .iter()

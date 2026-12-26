@@ -1,0 +1,7 @@
+Aether volumes
+/system is read only. /tmp lasts for the current session.
+/home is on the unencrypted data disk in Run-Aether only.
+echo project > /home/demo
+cat /home/demo
+rm /home/demo
+Deleted data may remain on disk. Keep secrets out of this preview.

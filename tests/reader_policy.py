@@ -28,6 +28,21 @@ class Policy(unittest.TestCase):
             with self.assertRaises(ValueError):
                 net["public"](ip)
 
+    def test_permits(self):
+        guard = net["ConnectionGuard"]()
+        for event in ("socket.getaddrinfo", "socket.connect", "socket.sendto", "socket.bind"):
+            with self.assertRaises(PermissionError):
+                guard(event, (None, ("1.1.1.1",443)))
+        guard.permit("1.1.1.1")
+        guard("socket.connect", (None, ("1.1.1.1",443)))
+        with self.assertRaises(PermissionError):
+            guard("socket.connect", (None, ("1.1.1.1",443)))
+        guard.permit("1.1.1.1")
+        with self.assertRaises(PermissionError):
+            guard("socket.connect", (None, ("8.8.8.8",443)))
+        with self.assertRaises(ValueError):
+            guard.permit("127.0.0.1")
+
     def test_dns(self):
         q = dict(type=1, name="example.com.")
         packet = dict(Question=[q], Status=0, TC=False,
@@ -66,7 +81,10 @@ class Policy(unittest.TestCase):
             stream.sendall.assert_called_once_with(
                 b"GET / HTTP/1.1\r\nHost: example.com\r\nAccept: text/html\r\n"
                 b"Accept-Encoding: identity\r\nConnection: close\r\n\r\n")
-            for params in [dict(status=302), dict(body=b"1234"),
+            for params in [dict(extra=b"Content-Length: +3\r\n"),
+                           dict(extra=b"Transfer-Encoding: other\r\n"),
+                           dict(extra=b"Content-Encoding: identity\r\nContent-Encoding: gzip\r\n"),
+                           dict(status=302), dict(body=b"1234"),
                            dict(extra=b"Content-Disposition: attachment\r\n"),
                            dict(extra=b"Content-Type: application/pdf\r\n"),
                            dict(extra=b"Content-Length: 4\r\n"),
@@ -85,6 +103,13 @@ class Policy(unittest.TestCase):
             page = extract(URL, "text/html", b"<main>" + blob)
             self.assertRegex(page, r"^[ -~]{1,5700}$")
             self.assertLessEqual(len(page.split("|")), 8)
+
+    def test_video_fails_closed(self):
+        doc = launcher["document"]
+        child = MagicMock(side_effect=ValueError("size"))
+        with patch.dict(doc.__globals__, child=child):
+            self.assertEqual(doc(b"https://www.youtube.com","google"),b"VIDEO_UNAVAILABLE")
+            child.assert_called_once_with("network.py","google",b"https://www.youtube.com",14)
 
     def test_transport(self):
         args = launcher["machine"]("google")

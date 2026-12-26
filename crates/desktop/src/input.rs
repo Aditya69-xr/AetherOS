@@ -78,6 +78,7 @@ impl Keyboard {
             1 => Esc,
             14 => Back,
             15 if self.alt => Alt(b'\t'),
+            15 if self.ctrl => Ctrl(b'\t'),
             15 => Tab,
             28 => Enter,
             59 | 91 | 92 => Menu,

@@ -1,16 +1,17 @@
 //! Immutable boot files and process-local rights. No user pointers in this ABI.
-pub const FILES: [(&str, &str); 2] = [
-    ("/system/boot.txt", include_str!("../../../system/boot.txt")),
-    (
-        "/system/guide.txt",
-        include_str!("../../../system/guide.txt"),
-    ),
-];
+include!(concat!(env!("OUT_DIR"), "/index.rs"));
+const IMAGE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/initramfs.bin"));
+fn file(i: usize) -> Option<&'static str> {
+    let &(_, start, end) = INDEX.get(i)?;
+    core::str::from_utf8(IMAGE.get(start..end)?).ok()
+}
 pub fn read(path: &str) -> Option<&'static str> {
-    FILES
+    file(INDEX.iter().position(|entry| entry.0 == path)?)
+}
+pub fn names() -> impl Iterator<Item = &'static str> {
+    INDEX
         .iter()
-        .find(|(name, _)| *name == path)
-        .map(|(_, body)| *body)
+        .filter_map(|entry| entry.0.strip_prefix("/system/"))
 }
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Right {
@@ -38,16 +39,17 @@ impl Table {
         self.0[h as usize - 1] = None;
         Some(r)
     }
+    pub fn size(&self, h: u64) -> Option<u64> {
+        let Right::Read(i) = self.get(h)? else {
+            return None;
+        };
+        Some(file(i)?.len() as u64)
+    }
     pub fn byte(&self, h: u64, at: u64) -> Option<u8> {
         let Right::Read(i) = self.get(h)? else {
             return None;
         };
-        FILES
-            .get(i)?
-            .1
-            .as_bytes()
-            .get(usize::try_from(at).ok()?)
-            .copied()
+        file(i)?.as_bytes().get(usize::try_from(at).ok()?).copied()
     }
 }
 #[derive(Default)]
@@ -71,6 +73,14 @@ impl Mailbox {
 fn rights_are_local_bounded_and_revocable() {
     use Right::*;
     let mut a = Table::new(&[Read(0), Send]).unwrap();
+    for (i, n) in names().enumerate() {
+        let t = Table::new(&[Read(i)]).unwrap();
+        let len = t.size(1).unwrap();
+        assert!(len > 0 && !n.contains('/'));
+        assert_eq!(t.byte(1, len), None);
+        assert_eq!(t.byte(1, len - 1), Some(10));
+        assert_eq!(t.size(2), None);
+    }
     let b = Table::new(&[Receive]).unwrap();
     assert!(Table::new(&[Send; 5]).is_none());
     assert_eq!(a.byte(1, 0), Some(b'A'));

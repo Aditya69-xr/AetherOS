@@ -1,5 +1,5 @@
-# Aether 0.6.0
+# Aether 0.7.0
 
-D:\AetherOS is the active checkout. C:\workspace\AetherOS points there through a junction. Keep data/ out of tests, archives and source control. See the [launcher guide](../README.md), [release report](release-06.md), [architecture](architecture.md) and [native browser plan](Gxsink-plan.md).
+D:\AetherOS is the active checkout. C:\workspace\AetherOS links there. Keep data/, virtual-machines/ and target/ out of source control. Use [the Windows launchers](../README.md) and see [the release checks](release-07.md). Power off a private VM instead of saving its state.
 
-M5 boot tasks exercise launch, read, revoke and one message. Isolated user tasks are embedded at build time. Never load remote executables. Next expand the read-only namespace and IPC, add an isolated long-lived client, test fault recovery under preemption and move UI services out of kernel space. Keep standard launchers offline. The opt-in Reader uses a Windows HTTPS helper. Require enforceable process confinement before offering active web content.
+M5 and M6 meet the bounded boot and file tests described in the report. M7 has interactive windows with cached dragging. Next isolate the long-lived compositor clients, expand the handle-based VFS and move the network driver behind its own process boundary. The network experiment has a separate boot target. Use tests/network-lab.ps1 only in the restricted VM it creates. No downloaded code belongs in the kernel loader. Keep the offline, persistent and Reader configurations separate. See [native browser gates](Gxsink-plan.md).

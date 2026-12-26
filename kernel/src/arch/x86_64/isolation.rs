@@ -101,7 +101,7 @@ impl Task {
                     ctx.ax = self.pid;
                     None
                 } // getpid
-                3..=7 if matches!(self.pid, 9 | 10) => Some(Exit::Service),
+                3..=8 if matches!(self.pid, 9 | 10) => Some(Exit::Service),
                 _ => Some(Exit::Denied),
             },
             2 => {
@@ -329,6 +329,7 @@ fn init_services(
                     5 if mail.send(&rights, h, arg) => 0,
                     6 => mail.take(&rights, h).map_or(u64::MAX, u64::from),
                     7 if rights.revoke(h).is_some() => 0,
+                    8 => rights.size(h).unwrap_or(u64::MAX),
                     _ => u64::MAX,
                 };
             }

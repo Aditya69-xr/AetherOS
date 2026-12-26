@@ -74,6 +74,7 @@ fn boot(info: &'static mut BootInfo) -> ! {
     if let Err(reason) = screen.splash(env!("CARGO_PKG_VERSION")) {
         fail(reason);
     }
+    let rtc = arch::x86_64::rtc::read();
     let selectors = devices::init(&mut memory, offset).unwrap_or_else(|s| fail(s));
     let _ = writeln!(Serial, "MEMORY_OK {} {}", memory.usable, memory.free());
     let _ = writeln!(
@@ -102,11 +103,14 @@ fn boot(info: &'static mut BootInfo) -> ! {
         seconds: devices::ticks() / 100,
     };
     let mut desk = Desktop::new(m.width as i32, m.height as i32, stats());
+    desk.set_clock(rtc, 0);
+    let mut sync = 30;
     let mut notebook =
         match arch::x86_64::disk::NotesDisk::identify().and_then(notebook::Notebook::mount) {
             Ok((disk, notes)) => {
-                let [study, build, focus, layout] = notes;
+                let [study, build, focus, layout, home] = notes;
                 desk.load_notes([study, build, focus]);
+                desk.mount_home(home.as_deref());
                 if let Some(record) = layout {
                     let _ = desk.restore_layout(&record);
                 }
@@ -162,7 +166,14 @@ fn boot(info: &'static mut BootInfo) -> ! {
             reader.poll(&mut desk)
         }
         let next = desk.pointer();
-        match desk.redraw(stats()) {
+        let current = stats();
+        if current.seconds >= sync {
+            if let Some(time) = arch::x86_64::rtc::read() {
+                desk.set_clock(Some(time), current.seconds)
+            }
+            sync = current.seconds + 30;
+        }
+        match desk.redraw(current) {
             desktop::Damage::Full => screen.present(desk.pixels(), None, next),
             desktop::Damage::Region(r) => {
                 screen.update_area(

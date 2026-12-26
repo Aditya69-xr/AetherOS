@@ -5,7 +5,7 @@ use alloc::{collections::VecDeque, vec};
 const COMMANDS: &[&str] = &[
     "help", "ls", "pwd", "cat", "wc", "echo", "fetch", "mem", "uptime", "clear", "forget",
     "privacy", "notes", "files", "settings", "study", "build", "focus", "split", "newtab",
-    "gxsink", "dir", "type", "touch", "rm", "del", "uname", "ls /tmp",
+    "gxsink", "dir", "type", "touch", "rm", "del", "uname", "ls /tmp", "ls /home", "calc",
 ];
 const LIMIT: usize = 256;
 const OUTPUT: usize = 128;
@@ -341,6 +341,15 @@ impl Terminal {
     }
 }
 impl Desktop {
+    pub(super) fn home_result(&mut self, saved: bool) {
+        let p = self.spaces[self.space].terminal.current();
+        p.error = !saved;
+        if saved {
+            p.push("Saved to /home (unencrypted).".into(), MINT)
+        } else {
+            p.push("Disk error. Restart to check /home.".into(), GOLD)
+        }
+    }
     pub(super) fn command(&mut self) {
         let private = !self.spaces[self.space].note.persistent;
         let t = &mut self.spaces[self.space].terminal;
@@ -383,7 +392,10 @@ impl Desktop {
                     "dir /tmp   echo hi > /tmp/demo   type /tmp/demo".into(),
                     TEXT,
                 );
-                p.push("touch /tmp/file   rm /tmp/file   uname".into(), TEXT);
+                p.push("calc   touch /tmp/file   rm /tmp/file   uname".into(), TEXT);
+                if !private {
+                    p.push("echo hello > /home/demo   (unencrypted)".into(), GOLD)
+                }
                 p.push(
                     if private {
                         "Tab complete   Recall off   Ctrl+Shift+P commands"
@@ -394,13 +406,31 @@ impl Desktop {
                     DIM,
                 );
             }
+            "calc" => self.show_calc(),
             "gxsink" => self.browse(),
             "uname" | "uname -a" => p.push(
                 format!("Aether {} x86_64", env!("CARGO_PKG_VERSION")),
                 LILAC,
             ),
-            "ls /" | "dir /" => p.push("notes    system    tmp".into(), LILAC),
-            "ls /system" | "dir /system" => p.push("boot.txt    guide.txt".into(), LILAC),
+            "ls /" | "dir /" => p.push(
+                if self.home.is_some() {
+                    "home    notes    system    tmp"
+                } else {
+                    "notes    system    tmp"
+                }
+                .into(),
+                LILAC,
+            ),
+            "ls /system" | "dir /system" => p.push(
+                aether_memory::service::names()
+                    .collect::<Vec<_>>()
+                    .join("    "),
+                LILAC,
+            ),
+            "ls /home" | "dir /home" => match &self.home {
+                Some(h) => p.push(h.list(), LILAC),
+                None => p.push("Home is not mounted.".into(), GOLD),
+            },
             "ls /tmp" | "dir /tmp" => p.push(self.scratch.list(), LILAC),
             _ if line.starts_with("touch ")
                 || line.starts_with("rm ")
@@ -408,6 +438,26 @@ impl Desktop {
                 || (line.starts_with("echo ")
                     && (line.contains(" > ") || line.contains(" >> "))) =>
             {
+                let (_, path) = line.rsplit_once(' ').unwrap_or(("", line));
+                if path.starts_with("/home/") {
+                    let result =
+                        self.home
+                            .clone()
+                            .ok_or("Home is not mounted.")
+                            .and_then(|mut files| {
+                                files.edit_at(line, "/home/")?;
+                                let record = files.pack()?;
+                                Ok((files, record))
+                            });
+                    match result {
+                        Ok(save) => self.staged = Some(save),
+                        Err(e) => {
+                            p.error = true;
+                            p.push(e.into(), GOLD)
+                        }
+                    }
+                    return;
+                }
                 match self.scratch.edit(line) {
                     Ok(msg) => p.push(msg.into(), MINT),
                     Err(msg) => {
@@ -476,6 +526,15 @@ impl Desktop {
                 let name = line.split_once(' ').unwrap().1.trim();
                 let text = if let Some(data) = aether_memory::service::read(name) {
                     String::from(data)
+                } else if let Some(n) = name.strip_prefix("/home/") {
+                    match self.home.as_ref().and_then(|h| h.lookup(n).ok()) {
+                        Some(s) => String::from(s),
+                        None => {
+                            p.error = true;
+                            p.push("Home file unavailable.".into(), GOLD);
+                            return;
+                        }
+                    }
                 } else if name.starts_with("/tmp/") {
                     match self.scratch.read(name) {
                         Ok(data) => String::from(data),
@@ -528,7 +587,7 @@ pub(super) fn draw(c: &mut Canvas, r: Rect, t: &Terminal, focused: bool, private
     let clip = c.clip;
     let y = r.y + TITLEBAR;
     let w = t.tab_width(r);
-    c.fill(rect(r.x + 1, y, r.w - 2, 42), 0x101625);
+    c.fill(rect(r.x + 1, y, r.w - 2, 42), 0x16191e);
     c.fill(rect(r.x, y + 41, r.w, 1), EDGE);
     for i in 0..t.count() {
         let b = rect(r.x + 10 + i as i32 * w, y, w, 40);
@@ -573,7 +632,7 @@ pub(super) fn draw(c: &mut Canvas, r: Rect, t: &Terminal, focused: bool, private
     }
     if t.visible_split(r) {
         let b = t.bounds(r, 1);
-        c.fill(rect(b.x, b.y, b.w, 1), 0x374159);
+        c.fill(rect(b.x, b.y, b.w, 1), 0x30353c);
     }
     let bottom = r.y + r.h - 32;
     c.fill(rect(r.x + 1, bottom, r.w - 2, 1), EDGE);

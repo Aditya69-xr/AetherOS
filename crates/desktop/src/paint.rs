@@ -1,13 +1,13 @@
 use alloc::{vec, vec::Vec};
 
 pub const TEXT: u32 = 0xeef5fa;
-pub const DIM: u32 = 0xa4b4ce;
-pub const MINT: u32 = 0x55f6cd;
-pub const EDGE: u32 = 0x2a3649;
-pub const BAR: u32 = 0x090f1c;
-pub const PANEL: u32 = 0x101827;
-pub const BLUE: u32 = 0x78baff;
-pub const GOLD: u32 = 0xffc57b;
+pub const DIM: u32 = 0xa5afb9;
+pub const MINT: u32 = 0xa0c9ee;
+pub const EDGE: u32 = 0x343b45;
+pub const BAR: u32 = 0x101216;
+pub const PANEL: u32 = 0x181b20;
+pub const BLUE: u32 = 0x91b9dc;
+pub const GOLD: u32 = 0xe1bd87;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Rect {
@@ -60,8 +60,8 @@ pub const MONO: usize = 6;
 pub const COMPACT: usize = 7;
 pub const LABEL: usize = 8;
 pub const WINDOW: usize = 9;
-pub const LILAC: u32 = 0xc3bbff;
-pub const INK: u32 = 0x0c1120;
+pub const LILAC: u32 = 0xb3c7da;
+pub const INK: u32 = 0x101215;
 fn glyph(font: usize, ch: u8) -> &'static [u8] {
     let i = (font * 95 + ch.clamp(32, 126) as usize - 32) * 9;
     &INDEX[i..i + 9]
@@ -159,15 +159,19 @@ impl Canvas {
             let offset = u32::from_le_bytes([g[0], g[1], g[2], g[3]]) as usize;
             let left = x + (g[6] as i8) as i32;
             let top = y + (g[7] as i8) as i32;
-            for j in 0..g[5] as i32 {
+            let first = (self.clip.y.max(0) - top).max(0);
+            let last = (self.h.min(self.clip.y + self.clip.h) - top).min(g[5] as i32);
+            let start = (self.clip.x.max(0) - left).max(0);
+            let end = (self.w.min(self.clip.x + self.clip.w) - left).min(g[4] as i32);
+            for j in first..last {
                 let py = top + j;
-                if py < self.clip.y || py >= self.clip.y + self.clip.h || py < 0 || py >= self.h {
-                    continue;
-                }
-                for i in 0..g[4] as i32 {
+                for i in start..end {
                     let px = left + i;
-                    if px >= 0 && px < self.w && self.clip.contains(px, py) {
+                    {
                         let a = PIXELS[offset + (j * g[4] as i32 + i) as usize] as u32;
+                        if a == 0 {
+                            continue;
+                        }
                         let p = &mut self.data[(py * self.w + px) as usize];
                         *p = mix(*p, c, a);
                     }
@@ -188,7 +192,7 @@ impl Canvas {
         );
     }
     pub fn shadow(&mut self, r: Rect) {
-        for k in 0..12 {
+        for k in [1, 5, 10] {
             let t = rect(r.x - k, r.y + 7 - k, r.w + k * 2, r.h + k * 2);
             for y in t.y.max(self.clip.y)..(t.y + t.h).min(self.clip.y + self.clip.h) {
                 let d = (y - t.y).min(t.y + t.h - 1 - y);
@@ -204,7 +208,7 @@ impl Canvas {
                 };
                 for x in (x0..left.min(x1)).chain(right.max(x0)..x1) {
                     let p = &mut self.data[(y * self.w + x) as usize];
-                    *p = mix(*p, 0, 14)
+                    *p = mix(*p, 0, 42)
                 }
             }
         }
@@ -228,6 +232,24 @@ fn spline(knots: &[i32; 11], x: i32, w: i32) -> i32 {
     b + (((a3 * t / 1024 + a2) * t / 1024 + c - a) * t / 2048)
 }
 pub fn wallpaper(w: i32, h: i32, theme: usize, data: &mut [u32]) {
+    if theme == 0 {
+        // Graphite folds. Render once into the background cache.
+        for y in 0..h {
+            let v = y * 1024 / h;
+            for x in 0..w {
+                let u = x * 1024 / w;
+                let z = u * 3 / 4 + v * 2 / 3;
+                let (a, b, t) = match z {
+                    0..=416 => (0x10141a, 0x35414e, z * 255 / 416),
+                    417..=744 => (0x171c24, 0x273441, (z - 417) * 255 / 327),
+                    745..=990 => (0x10141a, 0x394754, (z - 745) * 255 / 245),
+                    _ => (0x161d26, 0x202933, (z - 991) * 255 / 470),
+                };
+                data[(y * w + x) as usize] = mix(mix(a, b, t as u32), 0x090c10, (v / 7) as u32);
+            }
+        }
+        return;
+    }
     let (base, light, jade, blue, pearl) = match theme {
         1 => (0x100d20, 0x301434, 0xe2699e, 0x7850d8, 0xffceac),
         2 => (0x090e18, 0x141f35, 0x73869e, 0x455b8d, 0xb1d6ff),

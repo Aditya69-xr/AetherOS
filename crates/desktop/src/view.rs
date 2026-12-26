@@ -1,23 +1,53 @@
 use super::*;
 
-pub(super) fn uptime(c: &mut Canvas, t: u64) {
+pub(super) fn clock(c: &mut Canvas, base: Option<u64>, t: u64) {
     c.fill(rect(c.w - 85, 14, 85, 24), BAR);
-    c.text(
-        c.w - 82,
-        16,
-        &format!("{:02}:{:02}:{:02}", t / 3600, t / 60 % 60, t % 60),
-        BOLD,
-        TEXT,
-    );
+    c.text(c.w - 82, 16, &tools::now(base, t).0, BOLD, TEXT);
 }
 impl Desktop {
+    // Reuse an unchanged topmost opaque surface. The cursor lives only in
+    // scanout. Traverse bottom-up for downward moves to protect unread rows.
+    pub(super) fn move_surface(&mut self, area: Rect, from: Rect, to: Rect) {
+        for i in 0..from.h {
+            let row = if to.y > from.y { from.h - 1 - i } else { i };
+            let src = ((from.y + row) * self.w + from.x) as usize;
+            let dst = ((to.y + row) * self.w + to.x) as usize;
+            self.canvas
+                .data
+                .copy_within(src..src + from.w as usize, dst);
+        }
+        for r in [
+            rect(area.x, area.y, area.w, to.y - area.y),
+            rect(area.x, to.y + to.h, area.w, area.y + area.h - to.y - to.h),
+            rect(area.x, to.y, to.x - area.x, to.h),
+            rect(to.x + to.w, to.y, area.x + area.w - to.x - to.w, to.h),
+        ] {
+            if r.w > 0 && r.h > 0 {
+                self.paint(r)
+            }
+        }
+    }
     pub(super) fn paint(&mut self, damage: Rect) {
         let (w, h) = (self.w, self.h);
         let c = &mut self.canvas;
         c.clip = damage;
         // An opaque, topmost document owns these pixels. Skip wallpaper,
         // shadows, inactive windows and window borders on the input path.
-        if !self.menu && !self.privacy && !self.memory && self.browser.is_none() {
+        if let Some(browser) = &self.browser {
+            let b = gxsink::window(w, h);
+            if damage.intersect(b.inset(16)) == damage {
+                browser.draw(c, self.tabs.len() + 1);
+                c.reset();
+                return;
+            }
+        }
+        if self.calc.is_none()
+            && !self.date_open
+            && !self.menu
+            && !self.privacy
+            && !self.memory
+            && self.browser.is_none()
+        {
             let s = &mut self.spaces[self.space];
             if let Some(a @ (TERM | NOTES)) = s.active() {
                 let r = s.win[a].r;
@@ -55,7 +85,7 @@ impl Desktop {
             for (i, s) in SPACES.iter().enumerate() {
                 let r = tab(w, i);
                 if i == self.space {
-                    c.round(r, 9, 0x20413f);
+                    c.round(r, 9, 0x263646);
                     c.center(r, s, BOLD, MINT)
                 } else {
                     c.center(r, s, BOLD, DIM)
@@ -63,9 +93,9 @@ impl Desktop {
             }
             if w >= 1040 {
                 let b = gxsink::button(w);
-                c.round(b, 10, 0x152b42);
+                c.round(b, 10, 0x1d2934);
                 c.dot(b.x + 18, 25, 8, BLUE);
-                c.dot(b.x + 18, 25, 5, 0x152b42);
+                c.dot(b.x + 18, 25, 5, 0x1d2934);
                 c.text(b.x + 34, 16, "Gxsink", BOLD, TEXT);
                 if self.privacy {
                     c.round(privacy_button(w), 9, EDGE)
@@ -108,12 +138,12 @@ impl Desktop {
             c.text(r.x + 34, 16, "Memory", BOLD, TEXT);
             c.fill(rect(w - 114, 15, 1, 20), EDGE);
             c.dot(w - 95, 25, 4, MINT);
-            uptime(c, self.stats.seconds);
+            clock(c, self.rtc, self.stats.seconds.saturating_sub(self.sync_at));
         }
         if damage.x < DOCK + 16 {
             let dy = dock_y(h);
             let panel = rect(9, dy, 54, 313);
-            c.round(panel, 15, 0x3a4b63);
+            c.round(panel, 15, 0x38404b);
             c.round(panel.inset(1), 14, BAR);
             if self.menu {
                 c.round(rect(14, dy + 8, 44, 44), 11, EDGE)
@@ -138,7 +168,7 @@ impl Desktop {
             for a in 0..4 {
                 let r = dock(a, h);
                 if active == Some(a) {
-                    c.round(r, 12, 0x143442)
+                    c.round(r, 12, 0x243442)
                 }
                 if s.order.contains(&a) {
                     let n = if active == Some(a) { 20 } else { 6 };
@@ -224,7 +254,7 @@ impl Desktop {
             );
             for (i, line) in (if disk {
                 [
-                    "Saved notes and layout survive a restart.",
+                    "Notes, home files and layout can persist.",
                     "Use Run-Private.cmd for a temporary session.",
                 ]
             } else {
@@ -232,7 +262,7 @@ impl Desktop {
                     if self.resolver.is_some() {
                         "HTTPS reader via Windows. Sites see your IP."
                     } else {
-                        "Closing QEMU discards these notes."
+                        "Closing the VM discards these notes."
                     },
                     "Save keeps a copy only until you close the VM.",
                 ]
@@ -277,8 +307,25 @@ impl Desktop {
                 DIM,
             );
         }
+        if self.date_open {
+            let p = rect(w - 248, TOP + 8, 232, 98);
+            c.shadow(p);
+            c.round(p, 8, EDGE);
+            c.round(p.inset(1), 7, BAR);
+            c.text(p.x + 18, p.y + 14, "Local date", BOLD, DIM);
+            c.text(
+                p.x + 18,
+                p.y + 44,
+                &tools::now(self.rtc, self.stats.seconds.saturating_sub(self.sync_at)).1,
+                TITLE,
+                TEXT,
+            );
+        }
+        if let Some(calc) = &self.calc {
+            calc.draw(c)
+        }
         if let Some(browser) = &self.browser {
-            browser.draw(c)
+            browser.draw(c, self.tabs.len() + 1)
         }
         c.reset();
     }
@@ -305,9 +352,9 @@ fn icon(c: &mut Canvas, a: usize, x: i32, y: i32) {
         }
         FILES => {
             c.round(rect(x, y + 3, 13, 13), 3, GOLD);
-            c.round(rect(x, y + 6, 28, 19), 4, 0xe59646);
+            c.round(rect(x, y + 6, 28, 19), 4, 0x9b8a6c);
             c.fill(rect(x + 2, y + 8, 24, 10), 0xffedc6);
-            c.round(rect(x, y + 11, 28, 15), 4, 0xffc061);
+            c.round(rect(x, y + 11, 28, 15), 4, 0xd7be93);
         }
         _ => {
             for (dx, dy) in [
@@ -331,10 +378,10 @@ fn icon(c: &mut Canvas, a: usize, x: i32, y: i32) {
 fn shell(c: &mut Canvas, r: Rect, a: usize, active: bool, restore: bool) {
     let (x, y, end) = (r.x, r.y, r.x + r.w);
     c.shadow(r);
-    c.round(r, 13, if active { 0x65738b } else { 0x3a485e });
-    c.round(r.inset(1), 12, if a == TERM { INK } else { PANEL });
-    let head = if active { 0x111827 } else { 0x101727 };
-    c.round(rect(x + 1, y + 1, r.w - 2, 40), 12, head);
+    c.round(r, 7, if active { 0x545f6a } else { 0x323942 });
+    c.round(r.inset(1), 6, if a == TERM { INK } else { PANEL });
+    let head = if active { 0x20242a } else { 0x191d22 };
+    c.round(rect(x + 1, y + 1, r.w - 2, 40), 6, head);
     c.fill(rect(x + 1, y + 24, r.w - 2, 20), head);
     c.fill(rect(x + 1, y + 43, r.w - 2, 1), EDGE);
     if a == TERM {
@@ -497,10 +544,10 @@ fn files(c: &mut Canvas, r: Rect, lens: &[usize]) {
 }
 fn settings(c: &mut Canvas, r: Rect, theme: usize, speed: i32, status: &str) {
     c.text(r.x + 22, r.y + 53, "Wallpaper", HEAD, TEXT);
-    for (i, name) in ["Lagoon", "Dusk", "Slate"].iter().enumerate() {
+    for (i, name) in ["Graphite", "Dusk", "Slate"].iter().enumerate() {
         let b = theme_row(r, i);
         c.round(b, 9, if i == theme { MINT } else { EDGE });
-        c.round(b.inset(2), 7, [0x135059, 0x594572, 0x354c65][i]);
+        c.round(b.inset(2), 7, [0x303842, 0x594572, 0x354c65][i]);
         c.center(b, name, BOLD, TEXT);
     }
     let b = speed_btn(r);
@@ -560,6 +607,11 @@ fn launcher(c: &mut Canvas) {
     c.dot(b.x + 23, b.y + 22, 7, PANEL);
     c.text(b.x + 49, b.y + 12, "Gxsink", BODY, TEXT);
     c.text(b.x + 185, b.y + 14, "Alt + G", SMALL, DIM);
+    let b = menu_item(5);
+    c.round(b, 6, PANEL);
+    c.text(b.x + 16, b.y + 8, "=", HEAD, MINT);
+    c.text(b.x + 49, b.y + 10, "Calculator", BODY, TEXT);
+    c.text(b.x + 185, b.y + 12, "Alt + C", SMALL, DIM);
 }
 fn budget(c: &mut Canvas, stats: Stats) {
     let x = c.w - 320;

@@ -1,4 +1,4 @@
-"""Optional Windows QEMU comparison. Supply the archived 0.5 BIOS image.
+"""Optional Windows QEMU comparison. Supply the archived 0.6 BIOS image.
 Run with Python 3.11+ from the repository after building the current image.
 No personal disks or host-facing sockets. A temporary directory holds captures.
 """
@@ -13,10 +13,10 @@ import time
 
 QEMU = Path(".tools/qemu/qemu-system-x86_64.exe").resolve(strict=True)
 CURRENT = Path("target/aether/aether.img").resolve(strict=True)
-OLD_HASH = "b24828b62ec1c3bf1fb6a8232ae60ca98c6054aced99998de576a40ef7798885"
+OLD_HASH = "c864919b2e7276930887aa78058f5bf9496b47a7cbd34cc44e4e0add80c89ca5"
 
 
-def measure(image):
+def measure(image, drag=False):
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
         vm = subprocess.Popen([
@@ -68,6 +68,28 @@ def measure(image):
             key("alt-t")
             time.sleep(0.5)
             samples = []
+            if drag:
+                # Pointer starts at 800,450. Grab the top terminal title bar.
+                # Capture only y=240..439, away from both cursor and clock.
+                def mouse(action):
+                    if request("human-monitor-command", **{"command-line": action}):
+                        raise RuntimeError("mouse input failed")
+                for action in ["mouse_move 0 -140","mouse_move 0 -145","mouse_button 1"]:
+                    mouse(action)
+                    time.sleep(.3)
+                for dx in [70,-70]*9:
+                    before = capture()
+                    if capture() != before:
+                        raise RuntimeError("unstable frame")
+                    start = time.perf_counter()
+                    mouse(f"mouse_move {dx} 0")
+                    while capture() == before:
+                        if time.perf_counter() - start > 4:
+                            raise RuntimeError("window did not move")
+                    samples.append(round(1000*(time.perf_counter()-start),2))
+                    time.sleep(.2)
+                mouse("mouse_button 0")
+                return samples[2:]
             for cmd in ["ls", "clear"] * 7:
                 for ch in cmd:
                     key(ch)
@@ -92,7 +114,8 @@ def measure(image):
 if __name__ == "__main__":
     previous = Path(sys.argv[1]).resolve(strict=True)
     if hashlib.sha256(previous.read_bytes()).hexdigest() != OLD_HASH:
-        raise ValueError("expected archived 0.5 image")
-    for version, path in [("0.5", previous), ("0.6", CURRENT)]:
-        values = measure(path)
-        print(version, "Enter to changed PPM (ms)", values, "median", statistics.median(values), flush=True)
+        raise ValueError("expected archived 0.6 image")
+    for version, path in [("0.6", previous), ("0.7", CURRENT)]:
+        drag = "--drag" in sys.argv
+        values = measure(path, drag)
+        print(version, "Drag" if drag else "Enter", "to changed PPM (ms)", values, "median", statistics.median(values), flush=True)

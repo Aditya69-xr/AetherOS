@@ -1,12 +1,9 @@
-//! Small flat scratch directory. No disk driver, parent paths or host paths.
+//! Bounded flat directories for the /tmp and /home mounts.
 use alloc::{collections::BTreeMap, string::String};
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(super) struct Files(BTreeMap<String, String>);
 type Result<T> = core::result::Result<T, &'static str>;
-fn name(path: &str) -> Result<&str> {
-    let n = path
-        .strip_prefix("/tmp/")
-        .ok_or("Use /tmp/name for temporary files.")?;
+fn name(n: &str) -> Result<&str> {
     if !(1..=48).contains(&n.len())
         || n.starts_with('.')
         || !n
@@ -18,6 +15,36 @@ fn name(path: &str) -> Result<&str> {
     Ok(n)
 }
 impl Files {
+    pub fn pack(&self) -> Result<String> {
+        let mut out = String::from("HOME1\n");
+        for (name, body) in &self.0 {
+            out.push_str(&alloc::format!("{name} {}\n{body}", body.len()));
+            if out.len() > 8192 {
+                return Err("Home is full (8 KiB including names).");
+            }
+        }
+        Ok(out)
+    }
+    pub fn unpack(record: &str) -> Option<Self> {
+        if record.len() > 8192 || !record.bytes().all(|b| b == 10 || (32..127).contains(&b)) {
+            return None;
+        }
+        let mut rest = record.strip_prefix("HOME1\n")?;
+        let mut files = Self::default();
+        while !rest.is_empty() {
+            let (header, data) = rest.split_once('\n')?;
+            let (n, len) = header.split_once(' ')?;
+            name(n).ok()?;
+            let len = len.parse::<usize>().ok()?;
+            if len > 4096 || files.len() >= 16 || files.0.contains_key(n) {
+                return None;
+            }
+            files.0.insert(n.into(), data.get(..len)?.into());
+            rest = &data[len..];
+        }
+        Some(files)
+    }
+
     pub fn len(&self) -> usize {
         self.0.len()
     }
@@ -35,17 +62,31 @@ impl Files {
         line
     }
     pub fn read(&self, path: &str) -> Result<&str> {
+        self.lookup(path.strip_prefix("/tmp/").ok_or("Use /tmp/name")?)
+    }
+    pub fn lookup(&self, path: &str) -> Result<&str> {
         self.0
             .get(name(path)?)
             .map(String::as_str)
             .ok_or("File not found.")
     }
     pub fn edit(&mut self, line: &str) -> Result<&'static str> {
+        self.edit_at(line, "/tmp/")
+    }
+    pub fn edit_at(&mut self, line: &str, mount: &str) -> Result<&'static str> {
+        let relative = |path: &str| -> Result<String> {
+            Ok(name(
+                path.trim()
+                    .strip_prefix(mount)
+                    .ok_or("Use /tmp/name or /home/name.")?,
+            )?
+            .into())
+        };
         if let Some(path) = line
             .strip_prefix("rm ")
             .or_else(|| line.strip_prefix("del "))
         {
-            self.0.remove(name(path.trim())?).ok_or("File not found.")?;
+            self.0.remove(&relative(path)?).ok_or("File not found.")?;
             return Ok("Removed from /tmp.");
         }
         let (value, path, append) = if let Some(path) = line.strip_prefix("touch ") {
@@ -62,10 +103,10 @@ impl Files {
                 return Err("Use echo text > /tmp/name");
             }
         };
-        let n = name(path.trim())?;
-        let old = self.0.get(n);
+        let n = relative(path)?;
+        let old = self.0.get(&n);
         if old.is_none() && self.len() >= 16 {
-            return Err("Temporary file limit reached (16).");
+            return Err("Directory file limit reached (16).");
         }
         let start = if append {
             old.map_or(0, String::len)
@@ -76,7 +117,7 @@ impl Files {
         if start + value.len() + newline > 4096 {
             return Err("File too large (4096 bytes).");
         }
-        let dst = self.0.entry(n.into()).or_default();
+        let dst = self.0.entry(n).or_default();
         if !append {
             dst.clear()
         }
@@ -101,7 +142,7 @@ fn bounded_directory_and_atomic_failure() {
         "/notes/x",
         "/tmp/.x",
     ] {
-        assert!(name(bad).is_err())
+        assert!(files.edit(&alloc::format!("touch {bad}")).is_err())
     }
     files.edit("echo one > /tmp/x").unwrap();
     files.edit("echo two >> /tmp/x").unwrap();

@@ -10,6 +10,7 @@ mod reader;
 mod session;
 mod terminal;
 use terminal::Terminal;
+mod tools;
 mod view;
 use alloc::{format, string::String, vec::Vec};
 use editor::Editor;
@@ -149,8 +150,15 @@ pub struct Desktop {
     buttons: u8,
     drag: Option<Drag>,
     resolver: Option<&'static str>,
+    rtc: Option<u64>,
+    sync_at: u64,
+    date_open: bool,
+    calc: Option<tools::Calculator>,
     request_id: u32,
     browser: Option<gxsink::Browser>,
+    tabs: Vec<gxsink::Browser>,
+    home: Option<ramfs::Files>,
+    staged: Option<(ramfs::Files, String)>,
     scratch: ramfs::Files,
     reset_armed: bool,
     privacy: bool,
@@ -163,6 +171,7 @@ pub struct Desktop {
     stats: Stats,
     dirty: bool,
     area: Option<Rect>,
+    moved: Option<(Rect, Rect)>,
     pending_layout: Option<String>,
     status: &'static str,
 }
@@ -183,8 +192,15 @@ impl Desktop {
             buttons: 0,
             drag: None,
             resolver: None,
+            sync_at: 0,
+            rtc: Some(20000101 * 100000),
+            date_open: false,
+            calc: None,
             request_id: 0,
             browser: None,
+            tabs: Vec::new(),
+            home: None,
+            staged: None,
             scratch: Default::default(),
             reset_armed: false,
             privacy: false,
@@ -197,6 +213,7 @@ impl Desktop {
             stats,
             dirty: true,
             area: None,
+            moved: None,
             pending_layout: None,
             status: "",
         }
@@ -209,7 +226,22 @@ impl Desktop {
         }
         self.dirty = true;
     }
+    pub fn mount_home(&mut self, record: Option<&str>) {
+        if self.spaces[0].note.persistent {
+            self.home = record.map_or_else(|| Some(Default::default()), ramfs::Files::unpack);
+        }
+    }
     pub fn save_pending(&mut self, mut save: impl FnMut(usize, &str) -> bool) {
+        if let Some((files, record)) = self.staged.take() {
+            let saved = save(4, &record);
+            if saved {
+                self.home = Some(files);
+            } else {
+                self.home = None;
+            }
+            self.home_result(saved);
+            self.dirty = true;
+        }
         if let Some(description) = self.pending_layout.take() {
             self.status = if !save(3, &description) {
                 "Layout save failed"
@@ -241,6 +273,7 @@ impl Desktop {
         (self.x as usize, self.y as usize)
     }
     fn refresh(&mut self, r: Rect) {
+        self.moved = None;
         let r = r.intersect(rect(0, 0, self.w, self.h));
         if r.w > 0 && r.h > 0 {
             self.area = Some(self.area.map_or(r, |a| a.union(r)))
@@ -249,19 +282,35 @@ impl Desktop {
     pub fn redraw(&mut self, stats: Stats) -> Damage {
         let clock = self.stats.seconds != stats.seconds;
         self.stats = stats;
+        if self.date_open && clock {
+            self.refresh(rect(self.w - 268, TOP, 268, 130))
+        }
         if self.dirty || (self.memory && clock) {
             self.area = None;
+            self.moved = None;
             self.paint(rect(0, 0, self.w, self.h));
             self.dirty = false;
             Damage::Full
         } else if let Some(r) = self.area.take() {
-            self.paint(r);
+            if let Some((from, to)) = self.moved.take() {
+                self.move_surface(r, from.inset(8), to.inset(8))
+            } else {
+                self.paint(r);
+            }
             if clock {
-                view::uptime(&mut self.canvas, stats.seconds)
+                view::clock(
+                    &mut self.canvas,
+                    self.rtc,
+                    stats.seconds.saturating_sub(self.sync_at),
+                )
             }
             Damage::Region(r)
         } else if clock {
-            view::uptime(&mut self.canvas, stats.seconds);
+            view::clock(
+                &mut self.canvas,
+                self.rtc,
+                stats.seconds.saturating_sub(self.sync_at),
+            );
             Damage::Clock
         } else {
             Damage::None
@@ -327,6 +376,18 @@ impl Desktop {
             );
         }
     }
+    pub fn set_clock(&mut self, base: Option<u64>, elapsed: u64) {
+        self.sync_at = elapsed;
+        self.rtc = base;
+    }
+    fn show_calc(&mut self) {
+        self.menu = false;
+        self.memory = false;
+        self.drag = None;
+        self.date_open = false;
+        self.calc = Some(Default::default());
+        self.dirty = true;
+    }
     pub fn enable_reader(&mut self, resolver: &'static str) {
         if !self.spaces[0].note.persistent {
             self.resolver = Some(resolver);
@@ -344,14 +405,24 @@ impl Desktop {
         Some((self.request_id, p.url.clone()))
     }
     pub fn receive_page(&mut self, id: u32, data: &str) {
-        if let Some(page) = self.browser.as_mut().and_then(|b| b.remote.as_mut()) {
-            if id != 0 && page.serial == Some(id) {
+        for b in self.browser.iter_mut().chain(self.tabs.iter_mut()) {
+            if let Some(page) = b
+                .remote
+                .as_mut()
+                .filter(|p| id != 0 && p.serial == Some(id))
+            {
                 page.receive(data);
-                self.dirty = true
+                self.refresh(gxsink::window(self.w, self.h));
+                return;
             }
         }
     }
+    fn close_browser(&mut self) {
+        self.tabs.clear();
+        self.browser = None
+    }
     fn browse(&mut self) {
+        self.tabs.clear();
         self.browser = Some(gxsink::Browser::new(self.resolver));
         self.menu = false;
         self.memory = false;
@@ -359,7 +430,7 @@ impl Desktop {
         self.dirty = true
     }
     fn toggle_privacy(&mut self) {
-        self.browser = None;
+        self.close_browser();
         self.reset_armed = false;
         self.privacy = !self.privacy;
         self.cleared = false;
@@ -382,7 +453,15 @@ impl Desktop {
     }
     pub fn key_with_router(&mut self, k: Key, route: impl FnOnce(&str) -> Option<usize>) {
         use Key::*;
+        if self.date_open {
+            self.date_open = false;
+            self.dirty = true;
+            if k == Esc {
+                return;
+            }
+        }
         if k == Alt(b'p') {
+            self.calc = None;
             self.toggle_privacy();
             return;
         }
@@ -412,11 +491,42 @@ impl Desktop {
             return;
         }
         if let Some(browser) = self.browser.as_mut() {
+            if self.resolver.is_some() && matches!(k, Ctrl(b't' | b'w' | b'\t')) {
+                match k {
+                    Ctrl(b't') if self.tabs.len() < 3 => {
+                        self.tabs.push(core::mem::replace(
+                            browser,
+                            gxsink::Browser::new(self.resolver),
+                        ));
+                    }
+                    Ctrl(b'\t') if !self.tabs.is_empty() => {
+                        core::mem::swap(browser, &mut self.tabs[0]);
+                        self.tabs.rotate_left(1);
+                    }
+                    Ctrl(b'w') => self.browser = self.tabs.pop(),
+                    _ => (),
+                }
+                self.refresh(gxsink::window(self.w, self.h).inset(-19));
+                return;
+            }
             let damage = browser.damage(self.w, self.h, k);
             if !browser.key_with_router(k, route) {
-                self.browser = None
+                self.close_browser()
             }
             self.refresh(damage);
+            return;
+        }
+        if let Some(calc) = self.calc.as_mut() {
+            if !calc.input(k) {
+                self.calc = None;
+                self.dirty = true
+            } else {
+                self.refresh(tools::Calculator::bounds(self.w, self.h))
+            }
+            return;
+        }
+        if k == Alt(b'c') || (self.menu && k == Text(b'6')) {
+            self.show_calc();
             return;
         }
         if k == Alt(b'g') || (self.menu && k == Text(b'5')) {
@@ -592,7 +702,7 @@ impl Desktop {
         if let Some(browser) = self.browser.as_mut() {
             if press & 1 != 0 {
                 if !browser.click(self.w, self.h, self.x, self.y) {
-                    self.browser = None
+                    self.close_browser()
                 }
                 self.dirty = true;
             }
@@ -607,6 +717,32 @@ impl Desktop {
                 self.toggle_privacy()
             }
             return;
+        }
+        if let Some(calc) = self.calc.as_mut() {
+            if press & 1 != 0 {
+                let r = tools::Calculator::bounds(self.w, self.h);
+                if !calc.click(r, self.x, self.y) {
+                    self.calc = None;
+                    self.dirty = true
+                } else {
+                    self.refresh(r)
+                }
+            }
+            return;
+        }
+        if press != 0 {
+            if press & 1 != 0 && self.y < TOP && self.x >= self.w - 110 {
+                self.date_open = !self.date_open;
+                self.menu = false;
+                self.memory = false;
+                self.dirty = true;
+                return;
+            }
+            if self.date_open {
+                self.date_open = false;
+                self.dirty = true;
+                return;
+            }
         }
         if press & 2 != 0 {
             self.menu = !self.menu;
@@ -629,12 +765,35 @@ impl Desktop {
                 r.y = self.y - d.dy
             }
             *r = fit(*r, self.w, self.h);
-            let changed = old.union(*r).inset(-19);
-            self.refresh(changed);
+            let new = *r;
+            if old == new {
+                return;
+            }
+            let cached = if self.dirty
+                || d.resize
+                || !matches!(d.app, TERM | NOTES)
+                || self.menu
+                || self.memory
+                || self.spaces[self.space].active() != Some(d.app)
+            {
+                None
+            } else if self.area.is_none() {
+                Some(old)
+            } else {
+                self.moved
+                    .filter(|(_, prev)| *prev == old)
+                    .map(|(start, _)| start)
+            };
+            self.refresh(old.union(new).inset(-19));
+            self.moved = cached.map(|source| (source, new));
         }
     }
     fn click(&mut self) {
         let (x, y) = (self.x, self.y);
+        if self.menu && menu_item(5).contains(x, y) {
+            self.show_calc();
+            return;
+        }
         if (self.w >= 1040 && gxsink::button(self.w).contains(x, y))
             || (self.menu && menu_item(4).contains(x, y))
         {
@@ -822,7 +981,7 @@ fn dock(a: usize, h: i32) -> Rect {
     rect(14, dock_y(h) + [112, 67, 157, 255][a], 44, 44)
 }
 fn menu_item(a: usize) -> Rect {
-    rect(94, 127 + a as i32 * 48, 252, 45)
+    rect(94, 114 + a as i32 * 45, 252, 41)
 }
 fn file_row(r: Rect, i: usize) -> Rect {
     rect(r.x + 18, r.y + 99 + i as i32 * 48, r.w - 36, 43)

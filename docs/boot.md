@@ -1,8 +1,8 @@
 # Desktop boot records
 
-See [version 0.6](release-06.md) for current test evidence. The earlier profiles and release hashes below apply to their original images only.
+See [version 0.7](release-07.md) for current test evidence. The earlier profiles and release hashes below apply to their original images only.
 
-## Desktop boot record · 0.3.0
+## Desktop boot record Â· 0.3.0
 
 Verified on 25 December 2026 using Windows x86-64, Rust 1.103.0-nightly (33686a574), LLVM 23.1.8 and QEMU 11.2.0. The BIOS image is 2,589,696 bytes. SHA-256 is `A2221179098F362033BC1E73F001165849DABDAFE63AFBC3A56D39D4EA481058`. The machine uses TCG, one CPU, 256 MiB RAM, VGA and no network.
 
@@ -76,7 +76,7 @@ FRAMEBUFFER_OK 1280x720
 AETHER_READY
 ```
 
-The image builder requests 1024×768. BIOS stage 2 in the pinned release selects a VESA mode with a built-in ceiling of 1280×720. The actual guest reports and renders 1280×720. The capture check verified all 921,600 RGB pixels and observed HLT set with the interrupt flag clear. The PNG came from QEMU's monitor.
+The image builder requests 1024Ã—768. BIOS stage 2 in the pinned release selects a VESA mode with a built-in ceiling of 1280Ã—720. The actual guest reports and renders 1280Ã—720. The capture check verified all 921,600 RGB pixels and observed HLT set with the interrupt flag clear. The PNG came from QEMU's monitor.
 
 The double-click launcher produced a responsive `QEMU (Aether OS)` GTK window, a fresh `run-1798199510923717200-15044.log` with READY and exit status 0 when closed. No change was made to the laptop boot configuration.
 

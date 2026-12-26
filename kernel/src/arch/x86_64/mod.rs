@@ -3,6 +3,7 @@ pub mod display;
 pub mod isolation;
 pub mod memory;
 pub mod reader;
+pub mod rtc;
 use core::arch::asm;
 
 const COM1: u16 = 0x3f8;

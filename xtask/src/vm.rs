@@ -34,6 +34,8 @@ fn machine(qemu: &OsStr, name: Option<&str>) -> Command {
         _ => "1024M",
     };
     cmd.args([
+        "-rtc",
+        "base=localtime",
         "-fw_cfg",
         &format!("name=opt/aether/display,string={code}"),
         "-machine",

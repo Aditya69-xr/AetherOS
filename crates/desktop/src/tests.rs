@@ -406,3 +406,118 @@ fn reader_requires_ram_and_ignores_stale_replies() {
         last = id;
     }
 }
+#[test]
+fn home_is_transactional_and_absent_in_private_mode() {
+    use Key::*;
+    let mut d = Desktop::new(1280, 720, Stats::default());
+    d.mount_home(None);
+    assert!(d.home.is_none());
+    d.load_notes([None, None, None]);
+    d.mount_home(None);
+    d.key(Alt(b't'));
+    type_ascii(&mut d, "echo build > /home/a");
+    d.key(Enter);
+    assert_eq!(d.home.as_ref().unwrap().len(), 0);
+    let mut saved = String::new();
+    d.save_pending(|i, s| {
+        assert_eq!(i, 4);
+        saved = s.into();
+        true
+    });
+    assert_eq!(
+        ramfs::Files::unpack(&saved).unwrap().lookup("a").unwrap(),
+        "build\n"
+    );
+    type_ascii(&mut d, "rm /home/a");
+    d.key(Enter);
+    d.save_pending(|_, _| false);
+    assert!(d.home.is_none());
+    for record in [
+        "",
+        "HOME1\n../x 0\n",
+        "HOME1\na 1\n",
+        "HOME1\na 0\na 0\n",
+        "HOME1\nx 9999999999\nx",
+    ] {
+        assert!(ramfs::Files::unpack(record).is_none())
+    }
+}
+
+#[test]
+fn reader_tabs_keep_results_separate_and_close_together() {
+    use Key::*;
+    let mut d = Desktop::new(1280, 720, Stats::default());
+    d.enable_reader("Cloudflare");
+    d.key(Ctrl(b'l'));
+    type_ascii(&mut d, "python");
+    d.key_with_router(Enter, |_| Some(5));
+    let (id, url) = d.take_request().unwrap();
+    assert_eq!(url, "https://www.python.org");
+    d.key(Ctrl(b't'));
+    d.receive_page(id, "TLSv1.3|Title|Text");
+    assert!(d.browser.as_ref().unwrap().remote.is_none());
+    d.key(Ctrl(b'\t'));
+    assert_eq!(
+        d.browser.as_ref().unwrap().remote.as_ref().unwrap().title,
+        "Title"
+    );
+    for _ in 0..8 {
+        d.key(Ctrl(b't'))
+    }
+    assert_eq!(d.tabs.len(), 3);
+    d.key(Alt(b'w'));
+    assert!(d.browser.is_none() && d.tabs.is_empty());
+}
+
+#[test]
+fn clock_and_calculator_mouse_input() {
+    let mut d = Desktop::new(1280, 720, Stats::default());
+    let click = |d: &mut Desktop, x, y| {
+        d.motion(Motion {
+            dx: x - d.x,
+            dy: y - d.y,
+            buttons: 1,
+        });
+        d.motion(Motion {
+            dx: 0,
+            dy: 0,
+            buttons: 0,
+        });
+    };
+    click(&mut d, 1240, 22);
+    assert!(d.date_open);
+    click(&mut d, 1240, 22);
+    assert!(!d.date_open);
+    d.key(Key::Menu);
+    let b = menu_item(5);
+    click(&mut d, b.x + 15, b.y + 12);
+    assert!(d.calc.is_some());
+    click(&mut d, 70, 60);
+    assert!(d.calc.is_none());
+}
+#[test]
+fn cached_drags_are_pixel_exact() {
+    for (app, key) in [(TERM, b't'), (NOTES, b'n')] {
+        let mut d = Desktop::new(1280, 720, Stats::default());
+        d.key(Key::Alt(key));
+        d.redraw(Stats::default());
+        let (x, y, _, _) = d.app_bounds(app);
+        d.motion(Motion {
+            dx: x + 88 - d.x,
+            dy: y + 18 - d.y,
+            buttons: 1,
+        });
+        d.redraw(Stats::default());
+        for (dx, dy) in [(54, 32), (-32, 20), (-40, -67), (200, 45), (-480, -300)] {
+            for _ in 0..2 {
+                d.motion(Motion { dx, dy, buttons: 1 });
+            }
+            assert!(d.moved.is_some());
+            d.redraw(Stats::default());
+            let cached = d.pixels().to_vec();
+            d.dirty = true;
+            d.redraw(Stats::default());
+            assert!(cached == d.pixels(), "drag mismatch for {app} {dx} {dy}");
+        }
+    }
+}

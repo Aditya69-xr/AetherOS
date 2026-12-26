@@ -6,6 +6,8 @@ use alloc::string::String;
 pub const VOLUME: &[u8] = b"AETHER-NOTES-V1";
 pub const SERIAL: &str = "AETHERNOTES01";
 pub const DISK_SIZE: u64 = 1024 * 1024;
+pub const RECORDS: usize = 5;
+pub const LAST_LBA: u32 = 34 * RECORDS as u32;
 pub const LIMIT: usize = 8192;
 pub type Sector = [u8; 512];
 pub type Result<T> = core::result::Result<T, &'static str>;
@@ -36,10 +38,10 @@ pub fn valid(text: &str) -> bool {
 
 pub struct Notebook<D> {
     disk: D,
-    versions: [u64; 4],
+    versions: [u64; RECORDS],
 }
 impl<D: Drive> Notebook<D> {
-    pub fn mount(mut disk: D) -> Result<(Self, [Option<String>; 4])> {
+    pub fn mount(mut disk: D) -> Result<(Self, [Option<String>; RECORDS])> {
         let mut buf = [0; 512];
         disk.read(0, &mut buf)?;
         if !buf.starts_with(VOLUME) {
@@ -47,9 +49,9 @@ impl<D: Drive> Notebook<D> {
         }
         let mut journal = Self {
             disk,
-            versions: [0; 4],
+            versions: [0; RECORDS],
         };
-        let mut notes = [None, None, None, None];
+        let mut notes = core::array::from_fn(|_| None);
         for (id, note) in notes.iter_mut().enumerate() {
             let mut invalid = false;
             for slot in 0..2 {
@@ -104,7 +106,7 @@ impl<D: Drive> Notebook<D> {
         Ok(valid(s).then(|| (n, String::from(s))))
     }
     pub fn save(&mut self, id: usize, text: &str) -> Result<()> {
-        if id >= 4 || !valid(text) {
+        if id >= RECORDS || !valid(text) {
             return Err("invalid note");
         }
         let n = self.versions[id]
@@ -152,7 +154,7 @@ mod tests {
     }
     impl Mock {
         fn new() -> Self {
-            let mut data = vec![[0; 512]; 137];
+            let mut data = vec![[0; 512]; LAST_LBA as usize + 1];
             data[0][..VOLUME.len()].copy_from_slice(VOLUME);
             Self { data, writes: 200 }
         }
@@ -218,6 +220,20 @@ mod tests {
         }
     }
     #[test]
+    fn home_journal_recovers_without_touching_older_notes() {
+        let (mut j, _) = Notebook::mount(Mock::new()).unwrap();
+        j.save(0, "original").unwrap();
+        j.save(4, "initial").unwrap();
+        for cut in 0..=16 {
+            let (mut trial, _) = Notebook::mount(j.disk.clone()).unwrap();
+            trial.disk.writes = cut;
+            assert!(trial.save(4, &"a".repeat(LIMIT)).is_err());
+            let (_, mounted) = Notebook::mount(trial.disk).unwrap();
+            assert_eq!(mounted[0].as_deref(), Some("original"));
+            assert_eq!(mounted[4].as_deref(), Some("initial"));
+        }
+    }
+    #[test]
     fn interrupted_multisector_writes_preserve_last_good_note() {
         let (mut j, _) = Notebook::mount(Mock::new()).unwrap();
         j.save(0, "first").unwrap();
@@ -253,7 +269,7 @@ mod tests {
     #[test]
     fn rejects_wrong_volume_and_invalid_payloads() {
         let (mut j, _) = Notebook::mount(Mock::new()).unwrap();
-        assert!(j.save(4, "x").is_err());
+        assert!(j.save(RECORDS, "x").is_err());
         assert!(j.save(0, "\0").is_err());
         assert!(j.save(1, &"x".repeat(LIMIT + 1)).is_err());
         j.disk.data[0] = [0; 512];

@@ -1,20 +1,28 @@
-# Aether OS 0.6.0 · Developer desktop preview
+# Aether OS 0.7.0 · Developer desktop preview
 
-Choose one Windows launcher. RAM-only launchers discard notes and layout on exit. Only Reader connects to websites, through a Windows helper.
+Choose one Windows launcher. RAM-only launchers discard notes and layout on power-off. Do not save VM state for private sessions. Only Reader connects to websites, through a Windows helper.
 
 | Launcher | Display | Guest memory | Storage |
 | --- | --- | --- | --- |
+| **Run-VirtualBox.cmd** | 1280×720 | 1 GiB | Oracle VirtualBox, RAM only, offline |
 | **Run-Reader.cmd** | 1600×900 | 1 GiB | RAM only, Windows HTTPS helper |
 | **Run-Private.cmd** | 1600×900 | 1 GiB | RAM only, no serial file |
 | **Run-Lite.cmd** | 1280×720 | 1 GiB | RAM only, no serial file |
 | **Run-FullHD.cmd** | 1920×1080 fullscreen | 2 GiB | RAM only, no serial file |
 | **Run-Aether.cmd** | 1600×900 | 1 GiB | Unencrypted notes disk and host boot log |
 
-Ctrl + Alt + F toggles fullscreen. For smaller screens run `.\dev.ps1 private -Display 720` after setup. Keep native scale for sharp text.
+**VirtualBox** — Double-click Run-VirtualBox.cmd on Windows with Oracle VirtualBox 7 installed. The first run creates a VM for this build under virtual-machines/ using a copy of the supplied boot image. Release mouse and keyboard with Right Ctrl. Choose Power Off on exit. VirtualBox can save VM memory, logs and snapshots on Windows. This profile leaves your Aether data disk detached. A new image hash creates a separate VM. Do not move the registered machine's folder.
+
+**QEMU** — All other OS launchers use QEMU. Ctrl + Alt + F toggles fullscreen. For smaller screens run `.\dev.ps1 private -Display 720` after setup. Keep native scale for sharp text.
 
 The Aether splash gives way to a working desktop in QEMU. Click inside the guest to capture input. **Ctrl + Alt + G** releases it to Windows. Close the QEMU window when done. Open one instance per checkout.
 
 ## Try it
+
+- Click the local clock for the date. Uptime remains available in the terminal.
+- Use **Alt + C**, the application launcher or the command `calc` for Calculator. Enter evaluates, Backspace corrects a digit, C clears and Esc closes. Arithmetic runs left to right and truncates to six decimal places.
+- On **Run-Aether.cmd** only, try `echo hello > /home/demo`, `cat /home/demo`, `ls /home` and `rm /home/demo`. This is unencrypted disk storage with up to 16 files and 8 KiB total including names and metadata. The Files window still lists notes. See `cat /system/storage.txt` for the mount guide.
+
 
 1. In a fresh Build workspace, click Terminal and try `ls`, `cat Build.txt` and `split`. Check a box in Build notes. Press **Alt + 1**, then **Alt + N** and type a line in Study. Press **Ctrl + S** and check whether the save is in RAM or on disk. Click the Terminal window, type `help`, then press Enter.
 2. Drag Notes by its title bar. Resize from the lower-right grip or click **Tile**. Use the square control to restore a tiled or maximised window.
@@ -34,6 +42,11 @@ The Aether splash gives way to a working desktop in QEMU. Click inside the guest
 | Settings | 1–3 select wallpapers. Click pointer speed to switch between 1× and 2×. Ctrl + S saves the layout. |
 
 ### Gxsink Reader (experimental)
+
+Type python, rust, example or youtube in the address bar. A shortcut tile previews the destination. Press Enter to request it. Reader supports up to four temporary tabs. Ctrl + T creates one, Ctrl + Tab switches and Ctrl + W closes the current tab. Alt + W discards every tab. Alt + B and Alt + F move back and forward one web document.
+
+Reader cannot play video. YouTube exceeded its document limit in testing. For video, **YouTube-on-Windows.cmd** separately opens Microsoft Edge InPrivate on the host. Windows, Edge and the site handle that session under their own policies. The guest cannot start it.
+
 
 Run **Run-Reader.cmd** for Cloudflare encrypted DNS or `Run-Reader.cmd google` for Google. Press **Ctrl + L**, type `example.com` and press Enter. Scroll with PgUp/PgDn. Click a link or press its number to preview the destination, then Enter to request it. Alt + B goes back one document. Ctrl + I shows connection details. Alt + W closes Gxsink and drops navigation state. Closing does not cancel a request already sent.
 
@@ -97,6 +110,6 @@ Use a writable directory on 64-bit Windows with PowerShell 5.1 or later, curl an
 
 Use `.\dev.ps1 run` after edits to rebuild and open the desktop. The scripts configure Rust and QEMU locally under `.tools` and restore the invoking environment. Bare rustup or cargo may use a different toolchain home. Close QEMU before rebuilding.
 
-The x86-64 Rust kernel boots in a BIOS virtual machine with one emulated CPU, 1 GiB RAM by default and no network, host shares or attached physical drives. Only use the image in QEMU. The original HTML file is an early design reference. The live interface is drawn in Rust inside the guest.
+The x86-64 Rust kernel boots in a BIOS virtual machine with one emulated CPU, 1 GiB RAM by default and no network, host shares or attached physical drives. Only use the image with the supplied VM profiles. The original HTML file is an early design reference. The live interface is drawn in Rust inside the guest.
 
-See [0.6 changes and limits](docs/release-06.md), [verification](docs/testing.md), [boot records](docs/boot.md), [architecture and milestones](docs/architecture.md) and [licences](docs/licenses.md).
+See [0.7 changes and limits](docs/release-07.md), [verification](docs/testing.md), [boot records](docs/boot.md), [architecture and milestones](docs/architecture.md) and [licences](docs/licenses.md).

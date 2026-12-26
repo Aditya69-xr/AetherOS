@@ -26,6 +26,11 @@ impl Scene {
         } else {
             [Some("Aether".into()), None, Some("z".into())]
         });
+        desk.mount_home(if trial > 0 {
+            Some("HOME1\nx 3\nok\n")
+        } else {
+            None
+        });
         if trial > 0 {
             desk.key(Key::Alt(b'1'));
             desk.key(Key::Alt(b'l'));
@@ -80,9 +85,24 @@ impl Scene {
         self.desk.save_pending(|_, _| true);
         Ok(())
     }
+    fn command(&mut self, m: &mut Monitor, line: &str) -> Result<()> {
+        for b in line.bytes() {
+            let code = match b {
+                32 => "spc".into(),
+                b'/' => "slash".into(),
+                b'>' => "shift-dot".into(),
+                _ => (b as char).to_string(),
+            };
+            self.key(m, &code, Key::Text(b))?;
+        }
+        self.key(m, "ret", Key::Enter)
+    }
     pub fn check_focus(&mut self, m: &mut Monitor, name: &str) -> Result<()> {
         self.key(m, "alt-3", Key::Alt(b'3'))?;
         self.check(m, &format!("{name}-focus"))?;
+        self.key(m, "alt-t", Key::Alt(b't'))?;
+        self.command(m, "cat /home/x")?;
+        self.check(m, &format!("{name}-home-read"))?;
         Ok(())
     }
     pub fn exercise(&mut self, m: &mut Monitor, name: &str) -> Result<()> {
@@ -112,6 +132,12 @@ impl Scene {
         self.check(m, &format!("{name}-completion"))?;
         self.key(m, "ctrl-shift-k", Key::ShiftCtrl(b'k'))?;
         self.check(m, &format!("{name}-forgotten"))?;
+        self.command(m, "echo ok > /home/x")?;
+        self.check(m, &format!("{name}-home-write"))?;
+        self.key(m, "alt-c", Key::Alt(b'c'))?;
+        self.command(m, "12/4")?;
+        self.check(m, &format!("{name}-calculator"))?;
+        self.key(m, "esc", Key::Esc)?;
         self.key(m, "alt-p", Key::Alt(b'p'))?;
         self.check(m, &format!("{name}-privacy"))?;
         self.key(m, "ctrl-shift-k", Key::ShiftCtrl(b'k'))?;
@@ -172,7 +198,7 @@ impl Scene {
         self.point(m, right + 50, bottom + 30, 0)?;
         self.check(m, &format!("{name}-launcher"))?;
         for buttons in [0, 1, 0] {
-            self.point(m, 168, 245, buttons)?
+            self.point(m, 168, 225, buttons)?
         }
         self.check(m, &format!("{name}-files"))?;
         self.key(m, "alt-w", Key::Alt(b'w'))?;

@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "aether-memory"
-version = "0.6.0"
+version = "0.7.0"
 
 [[package]]
 name = "anyhow"
@@ -53,7 +53,7 @@ dependencies = [
 
 [[package]]
 name = "boot-log"
-version = "0.6.0"
+version = "0.7.0"
 
 [[package]]
 name = "bootloader"
@@ -105,7 +105,7 @@ checksum = "413d67b29ef1021b4d60f4aa1e925ca031751e213832b4b1d588fae623c05c60"
 
 [[package]]
 name = "desktop"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "aether-memory",
  "fontdue",
@@ -176,7 +176,7 @@ checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
 name = "kernel"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "aether-memory",
  "bootloader_api",
@@ -250,7 +250,7 @@ checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
 name = "notebook"
-version = "0.6.0"
+version = "0.7.0"
 
 [[package]]
 name = "once_cell"
@@ -507,7 +507,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "boot-log",
  "bootloader",

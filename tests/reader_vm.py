@@ -101,7 +101,12 @@ def check(live, long_page=False):
             capture("page")
             # Golden RGB from the visually checked, offline Example Domain fixture.
             if not long_page:
-                assert hashlib.sha256(title).hexdigest()=="0b096b07ab90b19cf4bfed1d671b466e5cfe3b7c5425269ce8d6e5ef0e2e94cf", "missing Example Domain title"
+                assert hashlib.sha256(title).hexdigest()=="bc17cd550ecabd6a50169137d9c33db221aa87838f09c998fa4d4b1a2a382aa3", hashlib.sha256(title).hexdigest()
+            key("ctrl-t")
+            key("ctrl-tab")
+            time.sleep(.4)
+            capture("tab-return")
+            assert seen == [expected]
             key("1")
             capture("link")
             assert seen == [expected]
@@ -114,6 +119,9 @@ def check(live, long_page=False):
                 key("alt-b")
                 time.sleep(.6)
                 capture("back")
+                key("alt-f")
+                time.sleep(.4)
+                capture("forward")
             key("alt-w")
             key("alt-g")
             time.sleep(0.6)

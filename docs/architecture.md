@@ -1,6 +1,6 @@
 # Aether architecture
 
-See [0.6.0](release-06.md) for current graphics, isolation and private launch details.
+See [0.7.0](release-07.md) for current graphics, isolation and private launch details.
 
 ## Historical desktop preview, version 0.3.0
 
@@ -31,11 +31,11 @@ The x86 module installs a GDT, TSS, separate double-fault stack and IDT. A softw
 
 The host build rasterises Lato at six sizes. The guest draws the wallpaper, applications and text into a software buffer and restores the cursor from that buffer. Pointer-only movement updates the old and new cursor bounds. Uptime normally updates a small rectangle. App or layout changes redraw the scene. The Memory panel displays counts from the frame allocator and heap. In this version the frame pool stops allocating after setup.
 
-The primary IDE slave must match the intended serial, capacity and volume header. The driver restricts writes to sectors 1–136. Each of three note records and one layout record has two 17-sector slots. A save writes the other slot's payload, flushes, writes a versioned header with checksums, flushes again and reads the result back. Mount selects the newest valid generation for each record. A malformed layout is ignored. Terminal commands, clipboard and edit history are never part of a session record. Notes are plain text and a prior generation may remain on disk.
+The primary IDE slave must match the intended serial, capacity and volume header. The driver restricts writes to sectors 1â€“136. Each of three note records and one layout record has two 17-sector slots. A save writes the other slot's payload, flushes, writes a versioned header with checksums, flushes again and reads the result back. Mount selects the newest valid generation for each record. A malformed layout is ignored. Terminal commands, clipboard and edit history are never part of a session record. Notes are plain text and a prior generation may remain on disk.
 
 ## Roadmap
 
-M2 and M3 are implemented for the QEMU profile. To make the requested desktop usable early, the build also includes selected M6–M8 features as kernel components. The following table describes the intended separation after M4 and M5. The M4 acceptance tasks and Gxsink typed-address checker now use isolated user address spaces. Desktop apps still run in the kernel.
+M2 and M3 are implemented for the QEMU profile. To make the requested desktop usable early, the build also includes selected M6â€“M8 features as kernel components. The following table describes the intended separation after M4 and M5. The M4 acceptance tasks and Gxsink typed-address checker now use isolated user address spaces. Desktop apps still run in the kernel.
 
 Adopt a modular monolithic kernel for the first usable version. Start with drivers compiled into the kernel and explicit internal interfaces. Once processes and IPC work, move policy, the compositor and applications into user space. Do not describe this design as a microkernel. Keep application failures out of kernel privilege wherever possible.
 

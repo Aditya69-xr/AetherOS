@@ -62,10 +62,13 @@ impl Page {
     }
     pub fn receive(&mut self, data: &str) {
         let url = core::mem::take(&mut self.url);
-        *self=Self::parse(data).unwrap_or_else(||Self{
-            title:"Page unavailable".into(),
-            text:"Check the address, TLS certificate and connection. Redirects, downloads, private addresses and unsupported sites are blocked. Ctrl + L to retry.".into(),
-            ..Self::default()
+        *self=Self::parse(data).unwrap_or_else(||{
+            let (title,text)=if data=="VIDEO_UNAVAILABLE" && matches!(url.as_str(),"https://www.youtube.com"|"https://www.youtube.com/"){
+                ("YouTube needs video support","This page could not load in the text reader. For playback, open YouTube-on-Windows.cmd from the Aether folder. That opens Edge outside Aether. No Windows browser has been started.")
+            }else{
+                ("Page unavailable","Check the address, TLS certificate and connection. Redirects, downloads, private addresses and unsupported sites are blocked. Ctrl + L to retry.")
+            };
+            Self{title:title.into(),text:text.into(),..Self::default()}
         });
         self.url = url;
     }

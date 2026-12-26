@@ -34,6 +34,8 @@ def document(url, resolver):
             return b"DENIED"
         return tls + b"|" + page
     except (OSError, ValueError, subprocess.SubprocessError):
+        if url in (b"https://www.youtube.com", b"https://www.youtube.com/"):
+            return b"VIDEO_UNAVAILABLE"
         return b"DENIED"
 
 
@@ -68,13 +70,15 @@ def machine(resolver):
     if not qemu.is_file() or not (ROOT / "target/aether/aether.img").is_file():
         raise FileNotFoundError("Run setup.ps1 -Headless first")
     return [str(qemu), "-machine", "pc", "-accel", "tcg", "-smp", "1", "-m", "1024M",
-            "-vga", "std", "-fw_cfg", "name=opt/aether/display,string=" + RESOLVERS[resolver],
+            "-vga", "std", "-rtc","base=localtime", "-fw_cfg", "name=opt/aether/display,string=" + RESOLVERS[resolver],
             "-nic", "none", "-monitor", "none", "-parallel", "none", "-no-reboot",
             "-serial", "null", "-serial", "stdio", "-drive",
             "file=target/aether/aether.img,format=raw,if=ide,snapshot=on"]
 
 
 def launch(resolver):
+    if resolver not in RESOLVERS:
+        raise ValueError("Unknown DNS choice")
     child("network.py", "check", b"", 5)
     args = machine(resolver) + ["-display", "gtk,zoom-to-fit=off", "-name", "Aether OS - Gxsink Reader"]
     with subprocess.Popen(args, cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE,

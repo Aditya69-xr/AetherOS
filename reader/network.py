@@ -37,6 +37,8 @@ def policy(url):
 
 
 def public(ip):
+    if type(ip) is not str:
+        raise ValueError("invalid address type")
     address = ipaddress.IPv4Address(ip)
     if not address.is_global or address.is_multicast or address.is_reserved:
         raise ValueError("non-public answer")
@@ -67,6 +69,13 @@ def get(ctx, host, ip, path, accept, limit):
             with http.client.HTTPResponse(stream) as response:
                 response.begin()
                 headers = response.headers
+                if (headers.defects or len(headers.get_all("Content-Encoding", [])) > 1 or
+                        len(headers.get_all("Transfer-Encoding", [])) > 1 or
+                        headers.get("Transfer-Encoding", "chunked").lower() != "chunked"):
+                    raise ValueError("unsupported response framing")
+                length = headers.get("Content-Length")
+                if length is not None and (not re.fullmatch("[0-9]{1,8}", length) or int(length) > limit):
+                    raise ValueError("invalid response length")
                 if response.status != 200:
                     raise ValueError("redirect or status")
                 mime = headers.get_content_type()
@@ -88,11 +97,14 @@ def resolve(ctx, provider, host):
     _, _, body = get(ctx, name, ip, f"{path}?name={host}&type=A", "application/dns-json" if provider == "cloudflare" else "application/json", 16384)
     data = json.loads(body)
     questions = data["Question"]
-    if (data["Status"] != 0 or data["TC"] or len(questions) != 1 or
+    if (type(data["Status"]) is not int or data["Status"] != 0 or data["TC"] is not False or
+            not isinstance(questions, list) or len(questions) != 1 or
             questions[0]["type"] != 1 or questions[0]["name"].lower().rstrip(".") != host):
         raise ValueError("resolver failure")
     owner = host
     answers = data["Answer"]
+    if not isinstance(answers, list) or len(answers) > 128:
+        raise ValueError("invalid DNS answer set")
     for _ in range(9):
         records = [r for r in answers if r["name"].lower().rstrip(".") == owner]
         addresses = [public(r["data"]) for r in records if r["type"] == 1]
@@ -105,10 +117,33 @@ def resolve(ctx, provider, host):
     raise ValueError("no public address")
 
 
+class ConnectionGuard:
+    """One TCP connection per explicit permit in this single-use worker."""
+    def __init__(self):
+        self.allowed = None
+
+    def permit(self, address):
+        if self.allowed is not None:
+            raise PermissionError("previous connection was not consumed")
+        self.allowed = (public(address), 443)
+
+    def __call__(self, event, args):
+        if event == "socket.connect":
+            expected, self.allowed = self.allowed, None
+            if expected is None or args[1] != expected:
+                raise PermissionError("unexpected destination")
+        elif event.startswith("socket.") and event not in {"socket.__new__"}:
+            raise PermissionError("unexpected socket operation")
+
+
 def fetch(url, provider):
     host, path = policy(url)
+    guard = ConnectionGuard()
+    sys.addaudithook(guard)
     ctx = context()
+    guard.permit(RESOLVERS[provider][1])
     ip = resolve(ctx, provider, host)
+    guard.permit(ip)
     return get(ctx, host, ip, path, "text/html, text/plain", 524288)
 
 

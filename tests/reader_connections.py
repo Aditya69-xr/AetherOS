@@ -24,12 +24,20 @@ def record(event, args):
 
 
 sys.addaudithook(record)
-ctx = net["context"]()
-assert not seen
-ip = net["resolve"](ctx, provider, "example.com")
-assert seen == expected
-expected.append((ip, 443))
-version, mime, page = net["get"](ctx, "example.com", ip, "/", "text/html, text/plain", 524288)
+fetch = net["fetch"]
+resolve = net["resolve"]
+
+
+def checked_resolve(ctx, chosen, host):
+    assert chosen == provider and host == "example.com" and not seen
+    ip = resolve(ctx, chosen, host)
+    assert seen == expected
+    expected.append((ip, 443))
+    return ip
+
+
+fetch.__globals__["resolve"] = checked_resolve
+version, mime, page = fetch("https://example.com", provider)
 assert not violations and seen == expected
 assert version in ("TLSv1.2", "TLSv1.3") and b"Example Domain" in page
 print("PASS", provider, version, "one resolver connection and one HTTPS site connection")

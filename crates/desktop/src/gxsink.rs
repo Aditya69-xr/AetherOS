@@ -8,7 +8,7 @@ const PAGES: [(&str, &str, [&str; 3]); 5] = [
         [
             "Explore the offline Aether guides.",
             "Choose a page on the left or press Ctrl + L to enter its address.",
-            "Web browsing is unavailable in this build.",
+            "Use Run-Reader on Windows for HTTPS text browsing.",
         ],
     ),
     (
@@ -44,7 +44,7 @@ const PAGES: [(&str, &str, [&str; 3]); 5] = [
         [
             "Alt + 1, 2 or 3 selects a workspace. Alt + Tab switches windows.",
             "Alt + T opens Terminal. Alt + N opens Notes. Alt + L tiles windows.",
-            "Ctrl + Alt + G releases keyboard and mouse to Windows.",
+            "Release input with Right Ctrl in VirtualBox or Ctrl + Alt + G in QEMU.",
         ],
     ),
 ];
@@ -52,7 +52,22 @@ const PAGES: [(&str, &str, [&str; 3]); 5] = [
 pub(super) fn button(w: i32) -> Rect {
     rect((w - 435 + 400) / 2 - 55, 7, 110, 36)
 }
-fn window(w: i32, h: i32) -> Rect {
+const SITES: [(&str, &str); 4] = [
+    ("Python", "https://www.python.org"),
+    ("Rust", "https://doc.rust-lang.org/book/"),
+    ("Example", "https://example.com"),
+    ("YouTube", "https://www.youtube.com"),
+];
+fn shortcut(r: Rect, i: usize) -> Rect {
+    let step = (r.w - 216) / 2;
+    rect(
+        r.x + 191 + (i % 2) as i32 * step,
+        r.y + r.h - 233 + (i / 2) as i32 * 55,
+        step - 10,
+        46,
+    )
+}
+pub(super) fn window(w: i32, h: i32) -> Rect {
     let width = (w - 50).min(1040);
     let height = (h - 74).min(624);
     rect((w - width) / 2, TOP + (h - TOP - height) / 2, width, height)
@@ -77,6 +92,7 @@ pub(super) struct Browser {
     pub resolver: Option<&'static str>,
     pub remote: Option<reader::Page>,
     pub previous: Option<reader::Page>,
+    next: Option<reader::Page>,
     page: usize,
     back: Vec<usize>,
     forward: Vec<usize>,
@@ -97,6 +113,7 @@ impl Browser {
     fn leave_page(&mut self) {
         self.remote = None;
         self.previous = None;
+        self.next = None;
         self.reset_bar();
     }
     fn reset_bar(&mut self) {
@@ -118,8 +135,19 @@ impl Browser {
     fn action(&mut self, i: usize) {
         self.reset_bar();
         if i == 0 && self.remote.is_some() {
+            self.next = self.remote.take().filter(|p| p.serial.is_none());
             self.remote = self.previous.take();
             return;
+        }
+        if i == 1 {
+            if self.next.is_some() {
+                self.previous = self.remote.take();
+                self.remote = self.next.take();
+                return;
+            }
+            if self.remote.is_some() {
+                return;
+            }
         }
         self.leave_page();
         match i {
@@ -185,6 +213,13 @@ impl Browser {
             Home => self.visit(0),
             Enter => {
                 if let Some(mut s) = self.edit.take() {
+                    if self.resolver.is_some() {
+                        if let Some((_, url)) =
+                            SITES.iter().find(|(name, _)| name.eq_ignore_ascii_case(&s))
+                        {
+                            s = String::from(*url)
+                        }
+                    }
                     if self.resolver.is_some()
                         && s.contains('.')
                         && !s.contains(':')
@@ -196,6 +231,7 @@ impl Browser {
                     if let Some(i) = id.filter(|&i| PAGES.get(i).is_some_and(|p| p.0 == s)) {
                         self.visit(i)
                     } else if self.resolver.is_some() && id == Some(5) && reader::candidate(&s) {
+                        self.next = None;
                         self.previous = self.remote.take().filter(|p| p.serial.is_none());
                         self.remote = Some(reader::Page::begin(s));
                         self.reset_bar();
@@ -227,6 +263,14 @@ impl Browser {
     }
     pub fn click(&mut self, w: i32, h: i32, x: i32, y: i32) -> bool {
         let r = window(w, h);
+        if self.shortcuts(r) {
+            for (i, (_, url)) in SITES.iter().enumerate() {
+                if shortcut(r, i).contains(x, y) {
+                    self.edit = Some(String::from(*url));
+                    return true;
+                }
+            }
+        }
         if close(r).contains(x, y) {
             return false;
         }
@@ -258,7 +302,16 @@ impl Browser {
         }
         true
     }
-    pub fn draw(&self, c: &mut Canvas) {
+    fn shortcuts(&self, r: Rect) -> bool {
+        self.resolver.is_some()
+            && self.page == 0
+            && self.remote.is_none()
+            && !self.details
+            && !self.blocked
+            && r.h >= 490
+            && r.w >= 775
+    }
+    pub fn draw(&self, c: &mut Canvas, tabs: usize) {
         let r = window(c.w, c.h);
         c.shadow(r);
         c.round(r, 15, EDGE);
@@ -287,6 +340,15 @@ impl Browser {
             BOLD,
             BLUE,
         );
+        if self.resolver.is_some() && r.w >= 780 {
+            c.text(
+                r.x + 338,
+                r.y + 12,
+                &format!("{tabs} / 4 tabs     Ctrl+T   New     Ctrl+Tab   Next     Ctrl+W   Close"),
+                SMALL,
+                DIM,
+            );
+        }
         c.center(close(r), "x", HEAD, TEXT);
         for (i, label) in ["<", ">", "~"].iter().enumerate() {
             c.round(nav(r, i), 8, PANEL);
@@ -320,7 +382,7 @@ impl Browser {
             let b = link(r, i);
             let chosen = self.remote.is_none() && self.page == i;
             if chosen {
-                c.round(b, 8, 0x173c3d)
+                c.round(b, 8, 0x263646)
             }
             c.text(
                 b.x + 10,
@@ -368,7 +430,7 @@ impl Browser {
                     0 => (
                         "Read the web",
                         [
-                            "Press Ctrl + L and enter example.com or an HTTPS address.",
+                            "Ctrl + L    Type python, rust, example, youtube or an HTTPS address.",
                             "Only public text pages load. No scripts, sign-ins or cookies.",
                             if provider == "Google" {
                                 "Encrypted DNS via Google. Sites see your IP address."
@@ -409,6 +471,19 @@ impl Browser {
             c.text(x, y, &row, BOLD, DIM);
             y += 30
         }
+        if self.shortcuts(r) {
+            for (i, (name, _)) in SITES.iter().enumerate() {
+                let b = shortcut(r, i);
+                c.round(b, 6, PANEL);
+                c.text(b.x + 16, b.y + 12, name, BOLD, TEXT);
+                let label = if *name == "YouTube" {
+                    "No video"
+                } else {
+                    "Preview  >"
+                };
+                c.text(b.x + b.w - 88, b.y + 13, label, SMALL, DIM);
+            }
+        }
         if r.h > 430 {
             let card = rect(x, r.y + r.h - 112, r.w - 218, 78);
             c.round(card, 12, PANEL);
@@ -417,7 +492,7 @@ impl Browser {
                 x + 17,
                 card.y + 43,
                 if self.resolver.is_some() {
-                    "No credentials. Close Gxsink to clear pages."
+                    "Enter to open. Text only. Alt + W clears tabs."
                 } else {
                     "Close to clear navigation. No web engine loaded."
                 },

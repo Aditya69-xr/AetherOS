@@ -66,7 +66,7 @@ impl NotesDisk {
         Ok(Self(()))
     }
     fn issue(&self, lba: u32, cmd: u8) -> Result<()> {
-        if lba > 136 || (cmd == 0x30 && lba == 0) {
+        if lba > notebook::LAST_LBA || (cmd == 0x30 && lba == 0) {
             return Err("outside note slots");
         }
         write8(0x1f6, 0xf0);

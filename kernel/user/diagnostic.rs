@@ -9,6 +9,17 @@ core::arch::global_asm!(r#"
 .global _start
 _start:
     mov edi, 1
+    mov eax, 8
+    int 0x80
+    cmp rax, 4096
+    ja fail
+    test rax, rax
+    jz fail
+    mov rsi, rax
+    mov eax, 4
+    int 0x80
+    cmp rax, -1
+    jne fail
     xor esi, esi
     mov eax, 4
     int 0x80
