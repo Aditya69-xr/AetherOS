@@ -56,6 +56,19 @@ class Policy(unittest.TestCase):
             with self.assertRaises(ValueError):
                 resolve(None, "google", "other.com")
 
+    def test_resolver_ambiguity(self):
+        resolve = net["resolve"]
+        question = dict(type=1, name="example.com.")
+        address = dict(question, data="1.1.1.1")
+        alias = dict(question, type=5, data="example.com.")
+        for answers in ([alias], [alias, address]):
+            raw = json.dumps(dict(Question=[question], Status=0, TC=False, Answer=answers))
+            with patch.dict(resolve.__globals__, get=lambda *args: (None,None,raw)):
+                with self.assertRaises(ValueError):
+                    resolve(None, "cloudflare", "example.com")
+        with self.assertRaises(ValueError):
+            net["unique_fields"]([("Status",0),("Status",1)])
+
     def test_trust(self):
         ctx = net["context"]()
         self.assertTrue(ctx.check_hostname)

@@ -29,7 +29,7 @@ if (!(Test-Path -LiteralPath $marker)) {
     $file=[IO.File]::OpenWrite($raw)
     try { if($file.Length -gt 16MB){throw 'Unexpected image size'}; $file.SetLength(16MB) } finally {$file.Dispose()}
     Invoke-AetherVBox convertfromraw $raw $vdi --format VDI
-    Invoke-AetherVBox modifyvm $id --memory 4096 --cpus 1 --graphicscontroller vboxvga --vram 32 --nic1 none --mouse ps2 --keyboard ps2 --boot1 disk --boot2 none --boot3 none --boot4 none --ioapic on --uart1 0x3f8 4 --uartmode1 disconnected --clipboard-mode disabled --drag-and-drop disabled --audio-enabled off --rtc-use-utc off
+    Invoke-AetherVBox modifyvm $id --memory 4096 --cpus 1 --graphicscontroller vboxvga --vram 32 --nic1 none --mouse ps2 --keyboard ps2 --boot1 disk --boot2 none --boot3 none --boot4 none --ioapic on --uart1 0x3f8 4 --uartmode1 disconnected --clipboard-mode disabled --drag-and-drop disabled --audio-enabled off --audio-in off --audio-out off --vrde off --recording off --clipboard-file-transfers disabled --rtc-use-utc off
     Invoke-AetherVBox storagectl $id --name IDE --add ide --controller PIIX4
     Invoke-AetherVBox storageattach $id --storagectl IDE --port 0 --device 0 --type hdd --medium $vdi
     if($Workspace){
@@ -52,6 +52,17 @@ $id=([guid](Get-Content -Raw -LiteralPath $marker).Trim()).ToString()
 $info=Invoke-AetherVBox showvminfo $id --machinereadable
 if ($info -notcontains 'memory=4096' -or $info -notcontains ('name="'+$name+'"') -or $info -match '^nic\d+="(?!none")' -or $info -notcontains 'clipboard="disabled"' -or $info -notcontains 'draganddrop="disabled"' -or $info -match '^SharedFolderName') {
     throw 'VM settings changed. Check the identity, network and sharing configuration.'
+}
+# Check host integration before every launch, including reused profiles.
+$required = @('uartmode1="disconnected"','uart3="off"','uart4="off"','lpt1="off"','lpt2="off"',
+    'vrde="off"','audio_in="off"','clipboard_file_transfers="off"','recording_enabled="off"','usb="off"')
+if (!$Reader) { $required += 'uart2="off"' }
+foreach ($adapter in 1..8) { $required += ('nic'+$adapter+'="none"') }
+foreach ($setting in $required) {
+    if ($info -cnotcontains $setting) { throw "Unexpected host integration. Required setting $setting" }
+}
+if ($info -notcontains 'VMState="poweroff"' -and $info -notcontains 'VMState="running"') {
+    throw 'This launcher requires a cold boot. A saved session is preserved.'
 }
 $media=@($info | Where-Object {$_ -match '^"IDE-\d+-\d+"=' -and $_ -notmatch '="none"$'} | ForEach-Object {$_.Replace('\\','\')})
 if (@($info | Where-Object {$_ -match '^storagecontrollername'}).Count -ne 1 -or

@@ -92,10 +92,19 @@ def get(ctx, host, ip, path, accept, limit):
                 return stream.version(), mime, body
 
 
+def unique_fields(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate resolver field")
+        result[key] = value
+    return result
+
+
 def resolve(ctx, provider, host):
     name, ip, path = RESOLVERS[provider]
     _, _, body = get(ctx, name, ip, f"{path}?name={host}&type=A", "application/dns-json" if provider == "cloudflare" else "application/json", 16384)
-    data = json.loads(body)
+    data = json.loads(body, object_pairs_hook=unique_fields)
     questions = data["Question"]
     if (type(data["Status"]) is not int or data["Status"] != 0 or data["TC"] is not False or
             not isinstance(questions, list) or len(questions) != 1 or
@@ -105,12 +114,18 @@ def resolve(ctx, provider, host):
     answers = data["Answer"]
     if not isinstance(answers, list) or len(answers) > 128:
         raise ValueError("invalid DNS answer set")
+    visited = set()
     for _ in range(9):
+        if owner in visited:
+            raise ValueError("DNS alias cycle")
+        visited.add(owner)
         records = [r for r in answers if r["name"].lower().rstrip(".") == owner]
         addresses = [public(r["data"]) for r in records if r["type"] == 1]
+        aliases = [r["data"].lower().rstrip(".") for r in records if r["type"] == 5]
+        if addresses and aliases:
+            raise ValueError("ambiguous DNS owner")
         if addresses:
             return addresses[0]
-        aliases = [r["data"].lower().rstrip(".") for r in records if r["type"] == 5]
         if len(aliases) != 1:
             break
         owner = aliases[0]

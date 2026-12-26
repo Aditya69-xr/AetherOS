@@ -12,6 +12,14 @@ Text rasterization lifts edge coverage slightly. The compositor caches the stack
 
 Run Run-VirtualBox-Reader.cmd. Gxsink uses the existing Windows HTTPS helper over a local serial channel. It displays text pages. The browser engine, native TCP/IP and YouTube playback remain unfinished. The separate Windows YouTube shortcut remains available.
 
-The earlier VirtualBox Reader integration loaded Example Domain over TLS 1.3 with a 4 GiB guest. The latest image was rebuilt after the Files and drawing changes. The 4 GiB QEMU smoke run reported 4,285,386,752 usable bytes. Smoothness varies with host load. The new rendering changes have no measured speedup yet.
+## Follow-up verification
 
-VirtualBox can retain memory in saved states and snapshots. Power off private sessions. Existing notes remain in their original location. New VirtualBox workspaces use separate virtual disks.
+The 4 GiB VirtualBox Reader loaded Example Domain over TLS 1.3. A separate disposable VirtualBox Workspace preserved a Study note and a Home file through power-off and restart. Both were reopened from the desktop. The QEMU Reader test followed a local link and checked for unexpected requests on typing, preview and reopen.
+
+The Windows launcher checks disabled network adapters, clipboard transfers, remote display, audio input, USB, recording and serial configuration before launch. Changed settings can stop the launcher. Private sessions can still leave host records. Avoid saving VM state if the contents are sensitive.
+
+The DNS parser rejects duplicate fields, conflicting A and CNAME records and alias loops. Both encrypted resolver choices passed separate connection checks. These observe Python socket events, not all host traffic.
+
+Median drag-to-capture time was 21.19 ms for 0.7 and 21.88 ms for 0.8 in one QEMU comparison of 16 movements per build. This does not establish a speed improvement. Host load and the screenshot operation affect timing.
+
+Image SHA-256 is 1A126E182BE66BF7BD2E17B72B16B301F8D658A34EB6D52E59605806AB9F776C. The follow-up changes affect host tools and tests. The guest image and the existing Workspace disk location stay the same.

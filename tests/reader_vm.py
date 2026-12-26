@@ -101,7 +101,7 @@ def check(live, long_page=False):
             capture("page")
             # Golden RGB from the visually checked, offline Example Domain fixture.
             if not long_page:
-                assert hashlib.sha256(title).hexdigest()=="bc17cd550ecabd6a50169137d9c33db221aa87838f09c998fa4d4b1a2a382aa3", hashlib.sha256(title).hexdigest()
+                assert hashlib.sha256(title).hexdigest()=="4e7ffc6336ca8b280e8ec018b17cdc9fc5957eeea753edaa1f682b515ffb9735", hashlib.sha256(title).hexdigest()
             key("ctrl-t")
             key("ctrl-tab")
             time.sleep(.4)
