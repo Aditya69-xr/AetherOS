@@ -1,0 +1,2 @@
+Aether init starts the diagnostic service with a single-use launch handle.
+The service can read this file and send a result to init.

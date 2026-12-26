@@ -132,8 +132,25 @@ impl Memory {
 }
 pub(super) const KERNEL_TEST: u64 = BASE;
 struct Owned<'a> {
+    offset: u64,
     pool: &'a mut Pool,
     pages: alloc::vec::Vec<aether_memory::PhysicalFrame>,
+}
+impl Drop for Owned<'_> {
+    fn drop(&mut self) {
+        // A failed load never installed its root. Success transfers all pages.
+        for f in self.pages.drain(..) {
+            wipe(self.offset, f);
+            self.pool.0.release(f).expect("owned frame");
+        }
+    }
+}
+fn wipe(offset: u64, frame: aether_memory::PhysicalFrame) {
+    let ptr = (VirtAddr::new(offset) + frame.address()).as_mut_ptr::<u64>();
+    // SAFETY: exclusive, allocated frame in the bootloader's direct map.
+    for i in 0..512 {
+        unsafe { ptr.add(i).write_volatile(0) }
+    }
 }
 // SAFETY: delegates to the same unique frame pool and retains ownership
 // of both leaf frames and page tables until after the final CR3 switch.
@@ -159,12 +176,7 @@ impl Memory {
             return Err("active root");
         }
         for frame in space.pages {
-            let ptr = (VirtAddr::new(offset) + frame.address()).as_mut_ptr::<u64>();
-            // SAFETY: the private mappings are inactive and never global.
-            // Scrub all user pages and page tables before returning to the pool.
-            for i in 0..512 {
-                unsafe { ptr.add(i).write_volatile(0) }
-            }
+            wipe(offset, frame);
             self.pool
                 .0
                 .release(frame)
@@ -185,6 +197,7 @@ impl Memory {
             return Err("task limit");
         }
         let mut owned = Owned {
+            offset,
             pool: &mut self.pool,
             pages: alloc::vec::Vec::with_capacity(6),
         };
@@ -242,7 +255,7 @@ impl Memory {
             root,
             ip,
             stack,
-            pages: owned.pages,
+            pages: core::mem::take(&mut owned.pages),
         })
     }
 }

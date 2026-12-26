@@ -1,0 +1,130 @@
+"""Windows-only end-to-end test with a local QMP pipe. Opt in via --live."""
+import hashlib
+import json
+from pathlib import Path
+import runpy
+import subprocess
+import sys
+import threading
+import time
+import uuid
+
+ROOT = Path(__file__).resolve().parents[1]
+reader = runpy.run_path(str(ROOT / "reader/launch.py"))
+
+
+def check(live, long_page=False):
+    pipe = "aether-" + uuid.uuid4().hex
+    seen = []
+    done = threading.Event()
+    delivered=threading.Event()
+    output = ROOT / "target/aether"
+    prefix = "long" if long_page else ("live" if live else "fixture")
+    address = "www.python.org" if long_page else "example.com"
+    expected = ("https://" + address).encode()
+
+    def handler(url, provider):
+        seen.append(url)
+        if not live and url == expected + b"/two":
+            return b"TLSv1.3|Second Page|Followed link."
+        if url != expected:
+            return b"DENIED"
+        if live:
+            payload = reader["document"](url, provider)
+        else:
+            payload = b"TLSv1.3|Example Domain|Local test document.|https://example.com/two"
+        if (long_page and payload.startswith(b"TLSv1.") and len(payload)>1000) or b"|Example Domain|" in payload:
+            done.set()
+        return payload
+
+    args = reader["machine"]("cloudflare") + ["-display", "none", "-qmp", "pipe:" + pipe]
+    vm = subprocess.Popen(args, cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          creationflags=subprocess.CREATE_NO_WINDOW)
+    guard = threading.Timer(65, vm.kill)
+    guard.start()
+    try:
+        deadline = time.monotonic() + 12
+        while True:
+            try:
+                stream = open("\\\\.\\pipe\\" + pipe, "r+b", buffering=0)
+                break
+            except OSError:
+                if time.monotonic() > deadline or vm.poll() is not None:
+                    raise
+                time.sleep(.1)
+        with stream:
+            def request(cmd, **kwargs):
+                stream.write(json.dumps(dict(execute=cmd, arguments=kwargs)).encode() + b"\n")
+                while True:
+                    response = json.loads(stream.readline())
+                    if "event" not in response:
+                        if "return" not in response:
+                            raise RuntimeError(response)
+                        return response["return"]
+
+            def capture(name):
+                dest = output / (prefix + "-" + name + ".png")
+                request("screendump", filename=str(dest), format="png")
+
+            def key(code):
+                result = request("human-monitor-command", **{"command-line": "sendkey "+code+" 25"})
+                if result:
+                    raise RuntimeError(result)
+                time.sleep(0.12)
+
+            assert "QMP" in json.loads(stream.readline())
+            request("qmp_capabilities")
+            threading.Thread(target=reader["bridge"], args=(vm, "cloudflare", handler, delivered), daemon=True).start()
+            time.sleep(10)
+            capture("start")
+            assert not seen
+            key("ctrl-l")
+            for ch in address:
+                key("dot" if ch == "." else ch)
+            capture("typed")
+            assert not seen
+            key("ret")
+            if not done.wait(19):
+                capture("error")
+                raise RuntimeError(f"reader did not get page, requests={len(seen)}")
+            if not delivered.wait(22):
+                capture("timeout")
+                raise RuntimeError("guest failed to acknowledge page")
+            time.sleep(.6)
+            # Compare title ink to the known pixel bounds of Example Domain.
+            ppm=output/(prefix+"-screen.ppm")
+            request("screendump",filename=str(ppm),format="ppm")
+            pixels=ppm.read_bytes().split(b"\n",3)[3]
+            ppm.unlink()
+            assert len(pixels)==1600*900*3
+            title=b"".join(pixels[3*(1600*y+470):3*(1600*y+756)] for y in range(333,364))
+            capture("page")
+            # Golden RGB from the visually checked, offline Example Domain fixture.
+            if not long_page:
+                assert hashlib.sha256(title).hexdigest()=="0b096b07ab90b19cf4bfed1d671b466e5cfe3b7c5425269ce8d6e5ef0e2e94cf", "missing Example Domain title"
+            key("1")
+            capture("link")
+            assert seen == [expected]
+            if not live:
+                delivered.clear()
+                key("ret")
+                assert delivered.wait(6)
+                time.sleep(.6)
+                capture("second")
+                key("alt-b")
+                time.sleep(.6)
+                capture("back")
+            key("alt-w")
+            key("alt-g")
+            time.sleep(0.6)
+            capture("reopen")
+            assert seen == ([expected] if live else [expected, expected + b"/two"])
+            print("PASS", len(seen), "explicit requests, no requests on typing, link preview or reopening")
+    finally:
+        guard.cancel()
+        vm.kill()
+        vm.wait()
+
+
+if __name__ == "__main__":
+    check("--live" in sys.argv, sys.argv[1:]==["--live","--long"])

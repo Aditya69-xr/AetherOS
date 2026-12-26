@@ -1,0 +1,124 @@
+"""One HTTPS document, no automatic navigation. Run via the isolated launcher."""
+import hashlib
+import http.client
+import ipaddress
+import json
+from pathlib import Path
+import re
+import socket
+import ssl
+import sys
+import sysconfig
+from urllib.parse import urlsplit
+
+BUNDLE = "2ef52ad56b4803e264045c915e55c236cbfa045b84b81efefc218a19eb44bd2b"
+RESOLVERS = {
+    "cloudflare": ("cloudflare-dns.com", "1.1.1.1", "/dns-query"),
+    "google": ("dns.google", "8.8.8.8", "/resolve"),
+}
+
+
+def policy(url):
+    if not (0 < len(url) <= 96 and re.fullmatch(r"https://[a-z0-9.-]+(?:/[a-zA-Z0-9._~/-]*)?", url)):
+        raise ValueError("address")
+    target = urlsplit(url)
+    labels = target.netloc.split(".")
+    if len(labels) < 2 or not re.fullmatch("[a-z]{2,24}", labels[-1]):
+        raise ValueError("hostname")
+    if labels[-1] in {"localhost", "local", "lan", "home", "internal", "corp", "onion",
+                      "test", "invalid", "example", "arpa", "alt"}:
+        raise ValueError("reserved domain")
+    if any(not part or part.startswith(("-", "xn--")) or part.endswith("-") or
+           len(part) > 63 for part in labels):
+        raise ValueError("label")
+    if target.path.startswith("//") or any(x in (".", "..") for x in target.path.split("/")):
+        raise ValueError("path")
+    return target.netloc, target.path or "/"
+
+
+def public(ip):
+    address = ipaddress.IPv4Address(ip)
+    if not address.is_global or address.is_multicast or address.is_reserved:
+        raise ValueError("non-public answer")
+    return str(address)
+
+
+def context():
+    bundle = Path(sysconfig.get_path("purelib"), "certifi", "cacert.pem").read_bytes()
+    if hashlib.sha256(bundle).hexdigest() != BUNDLE:
+        raise ValueError("unexpected trust bundle")
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+    ctx.hostname_checks_common_name = False
+    ctx.load_verify_locations(cadata=bundle.decode("ascii"))
+    return ctx
+
+
+def get(ctx, host, ip, path, accept, limit):
+    # Connect once to the verified numeric answer. Preserve the original TLS
+    # hostname and Host. Do not consult system DNS, PAC or proxy settings.
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as raw:
+        raw.settimeout(5)
+        raw.connect((public(ip), 443))
+        with ctx.wrap_socket(raw, server_hostname=host) as stream:
+            packet = (f"GET {path} HTTP/1.1\r\nHost: {host}\r\nAccept: {accept}\r\n"
+                      "Accept-Encoding: identity\r\nConnection: close\r\n\r\n")
+            stream.sendall(packet.encode("ascii"))
+            with http.client.HTTPResponse(stream) as response:
+                response.begin()
+                headers = response.headers
+                if response.status != 200:
+                    raise ValueError("redirect or status")
+                mime = headers.get_content_type()
+                if len(headers.get_all("Content-Type", [])) != 1 or mime not in accept.split(", "):
+                    raise ValueError("content type")
+                if headers.get("Content-Encoding", "identity") != "identity" or "Content-Disposition" in headers:
+                    raise ValueError("unsupported encoding or attachment")
+                if len(headers.get_all("Content-Length", [])) > 1 or (
+                        "Transfer-Encoding" in headers and "Content-Length" in headers):
+                    raise ValueError("ambiguous size")
+                body = response.read(limit + 1)
+                if len(body) > limit or (response.length is not None and response.length != 0):
+                    raise ValueError("size")
+                return stream.version(), mime, body
+
+
+def resolve(ctx, provider, host):
+    name, ip, path = RESOLVERS[provider]
+    _, _, body = get(ctx, name, ip, f"{path}?name={host}&type=A", "application/dns-json" if provider == "cloudflare" else "application/json", 16384)
+    data = json.loads(body)
+    questions = data["Question"]
+    if (data["Status"] != 0 or data["TC"] or len(questions) != 1 or
+            questions[0]["type"] != 1 or questions[0]["name"].lower().rstrip(".") != host):
+        raise ValueError("resolver failure")
+    owner = host
+    answers = data["Answer"]
+    for _ in range(9):
+        records = [r for r in answers if r["name"].lower().rstrip(".") == owner]
+        addresses = [public(r["data"]) for r in records if r["type"] == 1]
+        if addresses:
+            return addresses[0]
+        aliases = [r["data"].lower().rstrip(".") for r in records if r["type"] == 5]
+        if len(aliases) != 1:
+            break
+        owner = aliases[0]
+    raise ValueError("no public address")
+
+
+def fetch(url, provider):
+    host, path = policy(url)
+    ctx = context()
+    ip = resolve(ctx, provider, host)
+    return get(ctx, host, ip, path, "text/html, text/plain", 524288)
+
+
+if __name__ == "__main__":
+    try:
+        if sys.argv[1] == "check":
+            context()
+            sys.exit(0)
+        url = sys.stdin.buffer.read(97).decode("ascii")
+        version, mime, page = fetch(url, sys.argv[1])
+        sys.stdout.buffer.write(f"{version}|{mime}\n".encode("ascii") + page)
+    except Exception:
+        sys.exit(1)

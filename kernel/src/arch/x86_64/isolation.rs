@@ -6,13 +6,19 @@ use x86_64::{
     registers::control::Cr3, structures::idt::InterruptDescriptorTable, PrivilegeLevel, VirtAddr,
 };
 
+static GP: AtomicU64 = AtomicU64::new(0);
+static UD: AtomicU64 = AtomicU64::new(0);
+static NM: AtomicU64 = AtomicU64::new(0);
 static TIMER: AtomicU64 = AtomicU64::new(0);
 static FAULT: AtomicU64 = AtomicU64::new(0);
 const ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/worker.elf"));
-core::arch::global_asm!(include_str!("switch.S"),timer=sym TIMER,fault=sym FAULT);
+core::arch::global_asm!(include_str!("switch.S"),timer=sym TIMER,fault=sym FAULT,gp=sym GP,ud=sym UD,nm=sym NM);
 
 extern "C" {
     fn dispatch_user(ctx: *mut Context) -> u64;
+    fn task_gp();
+    fn task_ud();
+    fn task_nm();
     fn task_timer();
     fn task_fault();
     fn task_call();
@@ -24,6 +30,21 @@ pub(super) fn install(idt: &mut InterruptDescriptorTable) {
     // SAFETY: each assembly gate consumes the correct hardware stack frame.
     // Kernel timer and page faults tail-call the original handlers unchanged.
     unsafe {
+        GP.store(
+            idt.general_protection_fault.handler_addr().as_u64(),
+            Ordering::SeqCst,
+        );
+        idt.general_protection_fault
+            .set_handler_addr(VirtAddr::from_ptr(task_gp as *const ()));
+        UD.store(idt.invalid_opcode.handler_addr().as_u64(), Ordering::SeqCst);
+        idt.invalid_opcode
+            .set_handler_addr(VirtAddr::from_ptr(task_ud as *const ()));
+        NM.store(
+            idt.device_not_available.handler_addr().as_u64(),
+            Ordering::SeqCst,
+        );
+        idt.device_not_available
+            .set_handler_addr(VirtAddr::from_ptr(task_nm as *const ()));
         idt[32u8].set_handler_addr(VirtAddr::from_ptr(task_timer as *const ()));
         idt.page_fault
             .set_handler_addr(VirtAddr::from_ptr(task_fault as *const ()));
@@ -80,12 +101,14 @@ impl Task {
                     ctx.ax = self.pid;
                     None
                 } // getpid
+                3..=7 if matches!(self.pid, 9 | 10) => Some(Exit::Service),
                 _ => Some(Exit::Denied),
             },
             2 => {
                 self.slices += 1;
                 (self.slices >= 3).then_some(Exit::Budget)
             }
+            518 | 519 | 525 => Some(Exit::Trap(event - 512)),
             n if n & 256 != 0 => Some(Exit::Fault(n & !256, ctx.address)),
             _ => return Err("bad scheduler event"),
         })
@@ -94,6 +117,8 @@ impl Task {
 
 #[derive(PartialEq)]
 enum Exit {
+    Service,
+    Trap(u64),
     Code(u64),
     Denied,
     Budget,
@@ -131,7 +156,7 @@ pub fn route(
         for _ in 0..8 {
             match task.step() {
                 Ok(None) => continue,
-                Ok(Some(Exit::Code(id @ 1..=5))) => page = Some(id as usize - 1),
+                Ok(Some(Exit::Code(id @ 1..=6))) => page = Some(id as usize - 1),
                 _ => (),
             }
             break;
@@ -210,15 +235,114 @@ pub(super) fn check(
         ("aether://privacy", Some(2)),
         ("aether://kernel", Some(3)),
         ("aether://keys", Some(4)),
-        ("https://example.invalid", None),
+        ("https://example.invalid", Some(5)),
         ("aether://home/", None),
     ] {
         if route(memory, offset, selectors, address) != expected {
             return Err("isolated address check");
         }
     }
+    for (pid, vector) in [(11, 6), (12, 13), (13, 7)] {
+        let space = memory.load(offset, pid - 1, ELF, &[])?;
+        let context = Context {
+            ip: space.ip,
+            sp: space.stack,
+            cs: selectors.0.into(),
+            ss: selectors.1.into(),
+            flags: 0x202,
+            ..Context::default()
+        };
+        let mut task = Task {
+            pid,
+            space,
+            context,
+            slices: 0,
+        };
+        let mut result = None;
+        for _ in 0..8 {
+            result = task.step()?;
+            if result.is_some() {
+                break;
+            }
+        }
+        memory.reap(offset, task.space)?;
+        if result != Some(Exit::Trap(vector)) {
+            return Err("exception containment");
+        }
+    }
+    init_services(memory, offset, selectors)?;
     if finished != 127 || memory.free() != before {
         return Err("process cleanup");
+    }
+    Ok(())
+}
+fn init_services(
+    memory: &mut Memory,
+    offset: u64,
+    selectors: (u16, u16),
+) -> Result<(), &'static str> {
+    use aether_memory::service::{Mailbox, Right::*, Table};
+    const INIT: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/init.elf"));
+    const DIAG: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/diagnostic.elf"));
+    let start =
+        |memory: &mut Memory, pid: u64, elf: &[u8], rights: &[_]| -> Result<_, &'static str> {
+            let table = Table::new(rights).ok_or("handle quota")?;
+            let space = memory.load(offset, pid - 1, elf, &[])?;
+            let context = Context {
+                ip: space.ip,
+                sp: space.stack,
+                cs: selectors.0.into(),
+                ss: selectors.1.into(),
+                flags: 0x202,
+                ..Context::default()
+            };
+            Ok((
+                Task {
+                    pid,
+                    space,
+                    context,
+                    slices: 0,
+                },
+                table,
+            ))
+        };
+    let mut queue = alloc::collections::VecDeque::new();
+    queue.push_back(start(memory, 9, INIT, &[Launch, Receive])?);
+    let mut mail = Mailbox::default();
+    let mut done = 0;
+    for _ in 0..64 {
+        let Some((mut task, mut rights)) = queue.pop_front() else {
+            break;
+        };
+        match task.step()? {
+            None => (),
+            Some(Exit::Service) => {
+                let c = &mut task.context;
+                let (h, arg) = (c.di, c.remaining[0]);
+                c.ax = match c.ax {
+                    3 if rights.get(h) == Some(Launch) => {
+                        rights.revoke(h);
+                        queue.push_back(start(memory, 10, DIAG, &[Read(0), Send])?);
+                        1
+                    }
+                    4 => rights.byte(h, arg).map_or(u64::MAX, u64::from),
+                    5 if mail.send(&rights, h, arg) => 0,
+                    6 => mail.take(&rights, h).map_or(u64::MAX, u64::from),
+                    7 if rights.revoke(h).is_some() => 0,
+                    _ => u64::MAX,
+                };
+            }
+            Some(Exit::Code(0)) => {
+                done |= 1 << (task.pid - 9);
+                memory.reap(offset, task.space)?;
+                continue;
+            }
+            _ => return Err("init task failed"),
+        }
+        queue.push_back((task, rights));
+    }
+    if done != 3 {
+        return Err("service deadline");
     }
     Ok(())
 }

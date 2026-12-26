@@ -10,6 +10,12 @@ core::arch::global_asm!(r#"
 _start:
     mov eax, 2
     int 0x80
+    cmp eax, 11
+    je bad_opcode
+    cmp eax, 12
+    je privileged
+    cmp eax, 13
+    je floating
     cmp eax, 1
     je worker
     cmp eax, 4
@@ -21,6 +27,14 @@ _start:
     cmp eax, 7
     je readonly
     mov al, [rdi]
+    jmp fail
+bad_opcode:
+    ud2
+privileged:
+    cli
+    jmp fail
+floating:
+    fld1
     jmp fail
 spinner:
     pause

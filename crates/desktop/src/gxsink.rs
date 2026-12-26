@@ -1,5 +1,4 @@
-//! Offline browser chrome. Only built-in pages can be resolved. No HTML,
-//! external URLs, file bridge, script engine, downloads or network calls.
+//! Offline guides and an explicitly enabled host-assisted text reader.
 use super::*;
 
 const PAGES: [(&str, &str, [&str; 3]); 5] = [
@@ -75,6 +74,9 @@ fn inspect(r: Rect) -> Rect {
 }
 #[derive(Default)]
 pub(super) struct Browser {
+    pub resolver: Option<&'static str>,
+    pub remote: Option<reader::Page>,
+    pub previous: Option<reader::Page>,
     page: usize,
     back: Vec<usize>,
     forward: Vec<usize>,
@@ -86,13 +88,24 @@ pub(super) fn local(address: &str) -> Option<usize> {
     PAGES.iter().position(|p| p.0 == address)
 }
 impl Browser {
+    pub fn new(resolver: Option<&'static str>) -> Self {
+        Self {
+            resolver,
+            ..Self::default()
+        }
+    }
+    fn leave_page(&mut self) {
+        self.remote = None;
+        self.previous = None;
+        self.reset_bar();
+    }
     fn reset_bar(&mut self) {
         self.edit = None;
         self.blocked = false;
         self.details = false
     }
     fn visit(&mut self, id: usize) {
-        self.reset_bar();
+        self.leave_page();
         if id != self.page {
             if self.back.len() == 16 {
                 self.back.remove(0);
@@ -104,6 +117,11 @@ impl Browser {
     }
     fn action(&mut self, i: usize) {
         self.reset_bar();
+        if i == 0 && self.remote.is_some() {
+            self.remote = self.previous.take();
+            return;
+        }
+        self.leave_page();
         match i {
             0 => {
                 if let Some(id) = self.back.pop() {
@@ -133,9 +151,25 @@ impl Browser {
     }
     pub fn key_with_router(&mut self, k: Key, route: impl FnOnce(&str) -> Option<usize>) -> bool {
         use Key::*;
+        if let Some(p) = self.remote.as_mut() {
+            if self.edit.is_none() && !self.details && !self.blocked {
+                match k {
+                    PgUp | Up | PgDown | Down => {
+                        p.scroll(matches!(k, PgDown | Down));
+                        return true;
+                    }
+                    Text(n @ b'1'..=b'6') => {
+                        self.edit = p.links.get((n - b'1') as usize).cloned();
+                        return true;
+                    }
+                    _ => (),
+                }
+            }
+        }
         match k {
             Close | Alt(b'w') => return false,
             Esc if self.edit.is_some() || self.blocked || self.details => self.reset_bar(),
+            Esc if self.remote.is_some() => self.leave_page(),
             Esc => return false,
             Ctrl(b'l') => {
                 self.reset_bar();
@@ -150,11 +184,23 @@ impl Browser {
             Alt(b'f') => self.action(1),
             Home => self.visit(0),
             Enter => {
-                if let Some(s) = self.edit.take() {
-                    if let Some(id) = route(&s).filter(|&i| PAGES.get(i).is_some_and(|p| p.0 == s))
+                if let Some(mut s) = self.edit.take() {
+                    if self.resolver.is_some()
+                        && s.contains('.')
+                        && !s.contains(':')
+                        && s.len() <= 88
                     {
-                        self.visit(id)
+                        s = format!("https://{s}")
+                    }
+                    let id = route(&s);
+                    if let Some(i) = id.filter(|&i| PAGES.get(i).is_some_and(|p| p.0 == s)) {
+                        self.visit(i)
+                    } else if self.resolver.is_some() && id == Some(5) && reader::candidate(&s) {
+                        self.previous = self.remote.take().filter(|p| p.serial.is_none());
+                        self.remote = Some(reader::Page::begin(s));
+                        self.reset_bar();
                     } else {
+                        self.leave_page();
                         self.blocked = true
                     }
                 }
@@ -190,6 +236,16 @@ impl Browser {
         if inspect(r).contains(x, y) {
             return self.key(Key::Ctrl(b'i'));
         }
+        if let Some(p) = &self.remote {
+            if !self.details {
+                for (i, link) in p.links.iter().enumerate() {
+                    if p.row(r, i).contains(x, y) {
+                        self.edit = Some(link.clone());
+                        return true;
+                    }
+                }
+            }
+        }
         for i in 0..3 {
             if nav(r, i).contains(x, y) {
                 self.action(i)
@@ -213,7 +269,11 @@ impl Browser {
         c.text(
             r.x + 135,
             r.y + 13,
-            "OFFLINE     /     BUILT-IN PAGES",
+            if self.resolver.is_some() {
+                "HTTPS    /    TEXT READER"
+            } else {
+                "OFFLINE     /     BUILT-IN PAGES"
+            },
             SMALL,
             MINT,
         );
@@ -237,12 +297,17 @@ impl Browser {
         c.round(bar.inset(1), 8, PANEL);
         let (url, title, lines) = &PAGES[self.page];
         let shown = if let Some(s) = &self.edit {
-            let cols = (bar.w - 44) as usize / advance(COMPACT, b' ') as usize;
+            let cols = (bar.w - 112) as usize / advance(COMPACT, b' ') as usize;
             format!("{}|", &s[s.len().saturating_sub(cols)..])
         } else {
-            String::from(*url)
+            self.remote
+                .as_ref()
+                .map_or_else(|| String::from(*url), |p| p.url.clone())
         };
+        let clip = c.clip;
+        c.clip = clip.intersect(rect(bar.x + 10, bar.y, bar.w - 96, bar.h));
         c.text(bar.x + 14, bar.y + 8, &shown, COMPACT, TEXT);
+        c.clip = clip;
         if self.edit.is_none() {
             c.text(bar.x + bar.w - 69, bar.y + 8, "Ctrl + L", BOLD, DIM);
         }
@@ -253,7 +318,7 @@ impl Browser {
             .enumerate()
         {
             let b = link(r, i);
-            let chosen = self.page == i;
+            let chosen = self.remote.is_none() && self.page == i;
             if chosen {
                 c.round(b, 8, 0x173c3d)
             }
@@ -265,13 +330,21 @@ impl Browser {
                 if chosen { MINT } else { DIM },
             );
         }
+        if let (Some(page), Some(resolver)) = (&self.remote, self.resolver) {
+            page.draw(c, r, self.details, resolver);
+            return;
+        }
         let x = r.x + 191;
         let mut y = r.y + 117;
         let (title, body) = if self.blocked {
             (
                 "Navigation blocked",
                 [
-                    "Only the five local addresses in this window are available.",
+                    if self.resolver.is_some() {
+                        "Use an HTTPS address without a query, port or login."
+                    } else {
+                        "Only the five local addresses in this window are available."
+                    },
                     "No DNS request or download was made.",
                     "Press Esc to return to the current page.",
                 ],
@@ -281,12 +354,42 @@ impl Browser {
                 "Page inspector",
                 [
                     "Source     Embedded text document",
-                    "Network    No network interface in normal launches",
+                    if self.resolver.is_some() {
+                        "Network    Windows HTTPS helper enabled"
+                    } else {
+                        "Network    No network interface in normal launches"
+                    },
                     "Access     No scripts, storage API, clipboard or device bridge",
                 ],
             )
         } else {
-            (*title, *lines)
+            if let Some(provider) = self.resolver {
+                match self.page {
+                    0 => (
+                        "Read the web",
+                        [
+                            "Press Ctrl + L and enter example.com or an HTTPS address.",
+                            "Only public text pages load. No scripts, sign-ins or cookies.",
+                            if provider == "Google" {
+                                "Encrypted DNS via Google. Sites see your IP address."
+                            } else {
+                                "Encrypted DNS via Cloudflare. Sites see your IP address."
+                            },
+                        ],
+                    ),
+                    2 => (
+                        "Reader privacy",
+                        [
+                            "Each request goes through the Windows HTTPS helper.",
+                            "The DNS provider sees the domain. Websites see your IP.",
+                            "No automatic redirects or subrequests. Close to clear pages.",
+                        ],
+                    ),
+                    _ => (*title, *lines),
+                }
+            } else {
+                (*title, *lines)
+            }
         };
         c.text(x, y, title, TITLE, if self.blocked { GOLD } else { TEXT });
         y += 45;
@@ -313,7 +416,11 @@ impl Browser {
             c.text(
                 x + 17,
                 card.y + 43,
-                "Close to clear navigation. No web engine loaded.",
+                if self.resolver.is_some() {
+                    "No credentials. Close Gxsink to clear pages."
+                } else {
+                    "Close to clear navigation. No web engine loaded."
+                },
                 BOLD,
                 DIM,
             );

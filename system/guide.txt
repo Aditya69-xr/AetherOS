@@ -1,0 +1,5 @@
+ls /system      List read-only documents
+cat /system/boot.txt
+echo hello > /tmp/demo
+type /tmp/demo
+Alt + G opens Gxsink. Only the Reader launcher enables HTTPS text.

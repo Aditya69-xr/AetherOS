@@ -15,6 +15,25 @@ impl Desktop {
         let (w, h) = (self.w, self.h);
         let c = &mut self.canvas;
         c.clip = damage;
+        // An opaque, topmost document owns these pixels. Skip wallpaper,
+        // shadows, inactive windows and window borders on the input path.
+        if !self.menu && !self.privacy && !self.memory && self.browser.is_none() {
+            let s = &mut self.spaces[self.space];
+            if let Some(a @ (TERM | NOTES)) = s.active() {
+                let r = s.win[a].r;
+                let body = rect(r.x + 2, r.y + TITLEBAR, r.w - 4, r.h - TITLEBAR - 22);
+                if damage.intersect(body) == damage {
+                    c.fill(damage, if a == TERM { INK } else { PANEL });
+                    if a == TERM {
+                        super::terminal::draw(c, r, &s.terminal, true, !s.note.persistent)
+                    } else {
+                        note(c, r, &mut s.note, self.space, true)
+                    }
+                    c.reset();
+                    return;
+                }
+            }
+        }
         if damage.w == w && damage.h == h {
             c.data.copy_from_slice(&self.background)
         } else {
@@ -64,7 +83,11 @@ impl Desktop {
                     if self.spaces[0].note.persistent {
                         "Offline"
                     } else {
-                        "RAM only"
+                        if self.resolver.is_some() {
+                            "Reader"
+                        } else {
+                            "RAM only"
+                        }
                     },
                     BODY,
                     TEXT,
@@ -206,7 +229,11 @@ impl Desktop {
                 ]
             } else {
                 [
-                    "Closing QEMU discards these notes.",
+                    if self.resolver.is_some() {
+                        "HTTPS reader via Windows. Sites see your IP."
+                    } else {
+                        "Closing QEMU discards these notes."
+                    },
                     "Save keeps a copy only until you close the VM.",
                 ]
             })

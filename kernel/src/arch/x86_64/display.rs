@@ -12,6 +12,14 @@ fn read<const N: usize>() -> [u8; N] {
     // SAFETY: read-only fw_cfg data. Access occurs before enabling interrupts.
     core::array::from_fn(|_| unsafe { Port::<u8>::new(0x511).read() })
 }
+static READER: core::sync::atomic::AtomicU8 = core::sync::atomic::AtomicU8::new(0);
+pub fn resolver() -> Option<&'static str> {
+    match READER.load(core::sync::atomic::Ordering::Relaxed) {
+        b'R' => Some("Cloudflare"),
+        b'G' => Some("Google"),
+        _ => None,
+    }
+}
 fn mode() -> Option<(usize, usize)> {
     select(0);
     if &read::<4>() != b"QEMU" {
@@ -26,6 +34,10 @@ fn mode() -> Option<(usize, usize)> {
         if name.starts_with(b"opt/aether/display\0") && key < 0x4000 && (1..=8).contains(&len) {
             select(key);
             return match read::<1>()[0] {
+                flag @ (b'R' | b'G') => {
+                    READER.store(flag, core::sync::atomic::Ordering::Relaxed);
+                    Some((1600, 900))
+                }
                 b'9' => Some((1600, 900)),
                 b'1' => Some((1920, 1080)),
                 _ => None,

@@ -196,9 +196,9 @@ impl Canvas {
                 let x0 = (t.x + pad).max(self.clip.x);
                 let x1 = (t.x + t.w - pad).min(self.clip.x + self.clip.w);
                 // Skip the opaque centre of the window, including when dragging.
-                let mid = y > r.y + 12 && y < r.y + r.h - 12;
+                let mid = y >= r.y && y < r.y + r.h;
                 let (left, right) = if mid {
-                    (r.x + 9, r.x + r.w - 8)
+                    (r.x + 14, r.x + r.w - 14)
                 } else {
                     (x1, x1)
                 };

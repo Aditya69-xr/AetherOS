@@ -399,7 +399,8 @@ impl Desktop {
                 format!("Aether {} x86_64", env!("CARGO_PKG_VERSION")),
                 LILAC,
             ),
-            "ls /" | "dir /" => p.push("notes    tmp".into(), LILAC),
+            "ls /" | "dir /" => p.push("notes    system    tmp".into(), LILAC),
+            "ls /system" | "dir /system" => p.push("boot.txt    guide.txt".into(), LILAC),
             "ls /tmp" | "dir /tmp" => p.push(self.scratch.list(), LILAC),
             _ if line.starts_with("touch ")
                 || line.starts_with("rm ")
@@ -445,7 +446,11 @@ impl Desktop {
             "privacy" => {
                 p.push(
                     if private {
-                        "RAM only. Recall off. Only latest output retained."
+                        if self.resolver.is_some() {
+                            "RAM only. HTTPS reader available via Windows."
+                        } else {
+                            "RAM only. Recall off. Only latest output retained."
+                        }
                     } else {
                         "Offline. Terminal history stays in this session."
                     }
@@ -469,7 +474,9 @@ impl Desktop {
                 || line.starts_with("wc ") =>
             {
                 let name = line.split_once(' ').unwrap().1.trim();
-                let text = if name.starts_with("/tmp/") {
+                let text = if let Some(data) = aether_memory::service::read(name) {
+                    String::from(data)
+                } else if name.starts_with("/tmp/") {
                     match self.scratch.read(name) {
                         Ok(data) => String::from(data),
                         Err(msg) => {

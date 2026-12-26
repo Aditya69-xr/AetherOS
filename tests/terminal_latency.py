@@ -1,4 +1,4 @@
-"""Optional Windows QEMU comparison. Supply the archived 0.4 BIOS image.
+"""Optional Windows QEMU comparison. Supply the archived 0.5 BIOS image.
 Run with Python 3.11+ from the repository after building the current image.
 No personal disks or host-facing sockets. A temporary directory holds captures.
 """
@@ -13,7 +13,7 @@ import time
 
 QEMU = Path(".tools/qemu/qemu-system-x86_64.exe").resolve(strict=True)
 CURRENT = Path("target/aether/aether.img").resolve(strict=True)
-OLD_HASH = "261658443de837710f12ce1332b34cbe8251db6e2d08a6b01c8b05849fa0a0c0"
+OLD_HASH = "b24828b62ec1c3bf1fb6a8232ae60ca98c6054aced99998de576a40ef7798885"
 
 
 def measure(image):
@@ -92,7 +92,7 @@ def measure(image):
 if __name__ == "__main__":
     previous = Path(sys.argv[1]).resolve(strict=True)
     if hashlib.sha256(previous.read_bytes()).hexdigest() != OLD_HASH:
-        raise ValueError("expected archived 0.4 image")
-    for version, path in [("0.4", previous), ("0.5", CURRENT)]:
+        raise ValueError("expected archived 0.5 image")
+    for version, path in [("0.5", previous), ("0.6", CURRENT)]:
         values = measure(path)
         print(version, "Enter to changed PPM (ms)", values, "median", statistics.median(values), flush=True)

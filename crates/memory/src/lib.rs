@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 pub mod elf;
+pub mod service;
 pub const PAGE: u64 = 4096;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

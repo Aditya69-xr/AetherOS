@@ -78,7 +78,7 @@ fn boot(info: &'static mut BootInfo) -> ! {
     let _ = writeln!(Serial, "MEMORY_OK {} {}", memory.usable, memory.free());
     let _ = writeln!(
         Serial,
-        "M4_OK elf=7 faults=4 resumed=1 budget=1 denied=1 freed=7 routes=7"
+        "M4_OK elf=7 faults=4 resumed=1 budget=1 denied=1 freed=7 routes=7 init=1 ipc=1"
     );
     let _ = writeln!(
         Serial,
@@ -118,6 +118,15 @@ fn boot(info: &'static mut BootInfo) -> ! {
                 None
             }
         };
+    let mut channel = None;
+    if let Some(resolver) = arch::x86_64::display::resolver() {
+        if notebook.is_some() {
+            fail("reader requires temporary guest")
+        }
+        channel =
+            Some(arch::x86_64::reader::Channel::open().unwrap_or_else(|| fail("reader channel")));
+        desk.enable_reader(resolver)
+    }
     let mut keyboard = Keyboard::default();
     let mut mouse = Mouse::default();
     let mut pos = desk.pointer();
@@ -148,6 +157,9 @@ fn boot(info: &'static mut BootInfo) -> ! {
             if let Some(disk) = notebook.as_mut() {
                 desk.save_pending(|id, text| disk.save(id, text).is_ok());
             }
+        }
+        if let Some(reader) = channel.as_mut() {
+            reader.poll(&mut desk)
         }
         let next = desk.pointer();
         match desk.redraw(stats()) {

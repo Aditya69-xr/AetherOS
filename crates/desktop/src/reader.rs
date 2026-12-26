@@ -1,0 +1,205 @@
+//! No remote markup, scripts, styles or escape codes enter the compositor.
+use super::*;
+
+#[derive(Default)]
+pub(super) struct Page {
+    pub url: String,
+    pub serial: Option<u32>,
+    pub tls: String,
+    pub title: String,
+    pub text: String,
+    pub links: Vec<String>,
+    offset: usize,
+    max: core::cell::Cell<usize>,
+}
+
+pub fn candidate(url: &str) -> bool {
+    url.len() <= 96
+        && url.starts_with("https://")
+        && url.len() > 8
+        && url
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b":/._~-".contains(&b))
+}
+
+impl Page {
+    pub fn begin(url: String) -> Self {
+        Self {
+            url,
+            serial: Some(0),
+            title: "Loading via HTTPS...".into(),
+            ..Self::default()
+        }
+    }
+    fn parse(data: &str) -> Option<Self> {
+        if data.len() > 5800 || !data.bytes().all(|b| (32..=126).contains(&b)) {
+            return None;
+        }
+        let mut parts = data.split('|');
+        let tls = parts.next()?;
+        if !matches!(tls, "TLSv1.2" | "TLSv1.3") {
+            return None;
+        }
+        let title = parts.next()?;
+        let text = parts.next()?;
+        if title.is_empty() || title.len() > 64 || text.is_empty() || text.len() > 4800 {
+            return None;
+        }
+        let mut links = Vec::new();
+        for link in parts {
+            if links.len() >= 6 || !candidate(link) {
+                return None;
+            }
+            links.push(link.into())
+        }
+        Some(Self {
+            title: title.into(),
+            text: text.into(),
+            links,
+            tls: tls.into(),
+            ..Self::default()
+        })
+    }
+    pub fn receive(&mut self, data: &str) {
+        let url = core::mem::take(&mut self.url);
+        *self=Self::parse(data).unwrap_or_else(||Self{
+            title:"Page unavailable".into(),
+            text:"Check the address, TLS certificate and connection. Redirects, downloads, private addresses and unsupported sites are blocked. Ctrl + L to retry.".into(),
+            ..Self::default()
+        });
+        self.url = url;
+    }
+    pub fn scroll(&mut self, down: bool) {
+        self.offset = if down {
+            (self.offset + 3).min(self.max.get())
+        } else {
+            self.offset.saturating_sub(3)
+        };
+    }
+    pub fn row(&self, r: Rect, i: usize) -> Rect {
+        rect(
+            r.x + 188,
+            r.y + r.h - 39 - 23 * (self.links.len() - i) as i32,
+            r.w - 210,
+            22,
+        )
+    }
+    pub fn draw(&self, c: &mut Canvas, r: Rect, details: bool, resolver: &str) {
+        let x = r.x + 190;
+        let y = r.y + 114;
+        let w = r.w - 212;
+        let clip = c.clip;
+        c.clip = clip.intersect(rect(x, y - 5, w, r.h - 110));
+        let host = self.url[8..].split('/').next().unwrap_or("");
+        c.text(x, y, host, HEAD, MINT);
+        let status = if self.serial.is_some() {
+            "Pending"
+        } else if self.tls.is_empty() {
+            "Unavailable"
+        } else {
+            &self.tls
+        };
+        c.text(
+            x,
+            y + 29,
+            &format!("{status}    /    {resolver} DNS    /    Text only"),
+            BOLD,
+            DIM,
+        );
+        if details {
+            for (i, s) in [
+                "HTTPS GET via Windows helper",
+                "No forms, scripts, images or cookies",
+                "Links require Enter before navigation",
+                "The site can see the host IP address.",
+                "Ctrl + I to return",
+            ]
+            .iter()
+            .enumerate()
+            {
+                c.text(x, y + 65 + i as i32 * 23, s, BOLD, TEXT);
+            }
+            c.clip = clip;
+            return;
+        }
+        c.text(x, y + 58, &self.title, HEAD, TEXT);
+        let first = y + 92;
+        let bottom = self.row(r, 0).y - 6;
+        let rows = ((bottom - first) / 23).max(1) as usize;
+        let mut n = 0usize;
+        let body = rect(x, first, w, bottom - first);
+        c.clip = clip.intersect(body);
+        // Input has already been checked for printable ASCII. Wrap at spaces,
+        // splitting only tokens that cannot fit even on an empty line.
+        let mut rest = self.text.trim_start();
+        while !rest.is_empty() {
+            let mut width = 0;
+            let mut end = rest.len();
+            let mut space = None;
+            for (i, b) in rest.bytes().enumerate() {
+                if b == b' ' {
+                    space = Some(i)
+                }
+                width += advance(BODY, b);
+                if width > w {
+                    end = space.unwrap_or(i).max(1);
+                    break;
+                }
+            }
+            if (self.offset..self.offset + rows).contains(&n) {
+                c.text(
+                    x,
+                    first + (n - self.offset) as i32 * 23,
+                    &rest[..end],
+                    BODY,
+                    TEXT,
+                );
+            }
+            rest = rest[end..].trim_start();
+            n += 1;
+        }
+        self.max.set(n.saturating_sub(rows));
+        for (i, url) in self.links.iter().enumerate() {
+            let b = self.row(r, i);
+            c.clip = clip.intersect(b);
+            c.text(x, b.y, &format!("{}   {url}", i + 1), BOLD, BLUE);
+        }
+        c.clip = clip.intersect(rect(x, r.y + r.h - 34, w, 30));
+        c.text(
+            x,
+            r.y + r.h - 29,
+            &format!(
+                "PgUp / PgDn   {} of {}     Links   1-6 then Enter",
+                self.offset + 1,
+                self.max.get() + 1
+            ),
+            SMALL,
+            DIM,
+        );
+        c.clip = clip
+    }
+}
+
+#[test]
+fn untrusted_response_bounds() {
+    for input in [
+        "",
+        "DENIED",
+        "TLSv1.1|x|y",
+        "TLSv1.3|x|y|file:///a",
+        "TLSv1.3|a|line\n",
+        "TLSv1.3|a|\x1b",
+        "TLSv1.3|x|y|http://insecure",
+    ] {
+        assert!(Page::parse(input).is_none())
+    }
+    assert!(Page::parse("TLSv1.3|Hello|Text|https://example.com").is_some());
+    let mut data = String::from("TLSv1.2|Title|");
+    let mut seed = 7u32;
+    for _ in 0..8000 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        data.push((seed >> 24) as u8 as char);
+        let _ = Page::parse(&data);
+    }
+    assert!(Page::parse(&data).is_none())
+}

@@ -2,6 +2,7 @@
 .section .bss
 .balign 8
 saved_kernel: .quad 0
+saved_cr0: .quad 0
 active_context: .quad 0
 
 .section .text
@@ -15,6 +16,11 @@ dispatch_user:
     push r15
     mov [rip+saved_kernel], rsp
     mov [rip+active_context], rdi
+    # Block x87/SIMD access during integer-only tasks. Restore on every exit.
+    mov rax, cr0
+    mov [rip+saved_cr0], rax
+    or rax, 8
+    mov cr0, rax
     mov rsp, rdi
     pop rax
     pop rdi
@@ -52,6 +58,31 @@ task_fault:
 kernel_fault:
     jmp [rip+{fault}]
 
+.global task_gp
+task_gp:
+    test byte ptr [rsp+16], 3
+    jz kernel_gp
+    add rsp, 8
+    push 525
+    jmp save_context
+kernel_gp:
+    jmp [rip+{gp}]
+.global task_ud
+task_ud:
+    test byte ptr [rsp+8], 3
+    jz kernel_ud
+    push 518
+    jmp save_context
+kernel_ud:
+    jmp [rip+{ud}]
+.global task_nm
+task_nm:
+    test byte ptr [rsp+8], 3
+    jz kernel_nm
+    push 519
+    jmp save_context
+kernel_nm:
+    jmp [rip+{nm}]
 .global task_call
 task_call:
     push 0
@@ -87,6 +118,8 @@ save_context:
     out 32, al
     mov eax, 2
 restore_kernel:
+    mov rdx, [rip+saved_cr0]
+    mov cr0, rdx
     mov qword ptr [rip+active_context], 0
     mov rsp, [rip+saved_kernel]
     pop r15

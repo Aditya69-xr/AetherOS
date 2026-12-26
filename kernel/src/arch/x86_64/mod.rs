@@ -2,6 +2,7 @@ pub mod devices;
 pub mod display;
 pub mod isolation;
 pub mod memory;
+pub mod reader;
 use core::arch::asm;
 
 const COM1: u16 = 0x3f8;

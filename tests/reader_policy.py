@@ -1,0 +1,107 @@
+"""Offline checks for the helper. Run with python -I -B -S tests/reader_policy.py."""
+import io
+import json
+from pathlib import Path
+import random
+import runpy
+import socket
+import ssl
+import unittest
+from unittest.mock import MagicMock, patch
+
+ROOT = Path(__file__).resolve().parents[1]
+net, view, launcher = [runpy.run_path(str(ROOT / "reader" / (name + ".py")))
+                       for name in ("network", "extract", "launch")]
+URL = "https://example.com"
+
+
+class Policy(unittest.TestCase):
+    def test_addresses(self):
+        self.assertEqual(net["policy"](URL), ("example.com", "/"))
+        for bad in ["http://example.com", "file:///a", "https://127.0.0.1", "https://localhost",
+                    "https://site.local", "https://a@b.org", "https://xn--x.com",
+                    *(URL + x for x in [":443", "/../x", "?q=x", "#x", "//x", "\n", "/%20", "/"*98])]:
+            with self.assertRaises(ValueError):
+                net["policy"](bad)
+        for ip in ["0.0.0.0", "127.0.0.1", "169.254.169.254", "10.1.1.1", "100.64.1.1",
+                   "192.168.0.2", "172.16.1.1", "224.1.2.3", "::1"]:
+            with self.assertRaises(ValueError):
+                net["public"](ip)
+
+    def test_dns(self):
+        q = dict(type=1, name="example.com.")
+        packet = dict(Question=[q], Status=0, TC=False,
+                      Answer=[dict(q, data="1.1.1.1"), dict(q, data="127.0.0.1")])
+        resolve = net["resolve"]
+        with patch.dict(resolve.__globals__, get=lambda *a: (None, None, json.dumps(packet))):
+            with self.assertRaises(ValueError):
+                resolve(None, "google", "example.com")
+            packet["Answer"].pop()
+            self.assertEqual(resolve(None, "cloudflare", "example.com"), "1.1.1.1")
+            with self.assertRaises(ValueError):
+                resolve(None, "google", "other.com")
+
+    def test_trust(self):
+        ctx = net["context"]()
+        self.assertTrue(ctx.check_hostname)
+        self.assertEqual(ctx.verify_mode, ssl.CERT_REQUIRED)
+        self.assertGreaterEqual(ctx.minimum_version, ssl.TLSVersion.TLSv1_2)
+        with patch.object(Path, "read_bytes", return_value=b"changed"), self.assertRaises(ValueError):
+            net["context"]()
+
+    def test_http(self):
+        ctx = MagicMock()
+        stream = ctx.wrap_socket.return_value.__enter__.return_value
+
+        def read(status=200, extra=b"", body=b"abc"):
+            stream.makefile.return_value = io.BytesIO(
+                b"HTTP/1.1 %d reply\r\nContent-Type: text/html\r\n" % status + extra + b"\r\n" + body)
+            return net["get"](ctx, "example.com", "1.1.1.1", "/", "text/html", 3)
+
+        with patch.object(socket, "socket") as sock:
+            self.assertEqual(read()[2], b"abc")
+            raw = sock.return_value.__enter__.return_value
+            raw.connect.assert_called_once_with(("1.1.1.1", 443))
+            ctx.wrap_socket.assert_called_once_with(raw, server_hostname="example.com")
+            stream.sendall.assert_called_once_with(
+                b"GET / HTTP/1.1\r\nHost: example.com\r\nAccept: text/html\r\n"
+                b"Accept-Encoding: identity\r\nConnection: close\r\n\r\n")
+            for params in [dict(status=302), dict(body=b"1234"),
+                           dict(extra=b"Content-Disposition: attachment\r\n"),
+                           dict(extra=b"Content-Type: application/pdf\r\n"),
+                           dict(extra=b"Content-Length: 4\r\n"),
+                           dict(extra=b"Content-Encoding: gzip\r\n")]:
+                with self.assertRaises(ValueError):
+                    read(**params)
+
+    def test_content(self):
+        extract = view["extract"]
+        data = (b"<title>A</title>nav<main>Text<script>bad</script><form>bad</form>"
+                b"<img src='/auto'><a href='/next'>next</a><a href='http://bad.org'>x</a></main>")
+        self.assertEqual(extract(URL, "text/html", data), "A|Text next x|" + URL + "/next")
+        rng = random.Random(12)
+        for _ in range(600):
+            blob = rng.randbytes(rng.randrange(1024))
+            page = extract(URL, "text/html", b"<main>" + blob)
+            self.assertRegex(page, r"^[ -~]{1,5700}$")
+            self.assertLessEqual(len(page.split("|")), 8)
+
+    def test_transport(self):
+        args = launcher["machine"]("google")
+        self.assertEqual(args[args.index("-nic")+1], "none")
+        self.assertEqual(args.count("-drive"), 1)
+        self.assertIn("snapshot=on", args[args.index("-drive")+1])
+        vm = MagicMock()
+        line = b"GX1 1 https://example.com\n"
+        reply = b"GX1 1 DENIED\n"
+        vm.stdout = io.BytesIO(line + b"+"*(len(reply)-1) + b"!" + line)
+        vm.stdin = io.BytesIO()
+        handler = MagicMock(return_value=b"DENIED")
+        with self.assertRaises(ValueError):
+            launcher["bridge"](vm, "google", handler)
+        handler.assert_called_once_with(URL.encode(), "google")
+        self.assertEqual(vm.stdin.getvalue(), reply)
+
+
+if __name__ == "__main__":
+    unittest.main()

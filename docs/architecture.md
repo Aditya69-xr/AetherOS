@@ -1,6 +1,6 @@
 # Aether architecture
 
-See [0.5.0](release-05.md) for current graphics, isolation and private launch details.
+See [0.6.0](release-06.md) for current graphics, isolation and private launch details.
 
 ## Historical desktop preview, version 0.3.0
 

@@ -79,6 +79,10 @@ fn drain() {
     }
 }
 
+pub(super) fn enable_reader_irq() {
+    interrupts::without_interrupts(|| output(0x21, 0xf0));
+}
+
 fn interrupt(frame: InterruptStackFrame, vector: u8, code: Option<u64>) {
     match vector {
         3 => {
@@ -89,6 +93,7 @@ fn interrupt(frame: InterruptStackFrame, vector: u8, code: Option<u64>) {
             TICKS.fetch_add(1, Relaxed);
         }
         33 | 44 => drain(),
+        35 => super::reader::drain(),
         39 => return, // spurious IRQ7
         47 => {
             output(0x20, 0x20);

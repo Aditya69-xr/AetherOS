@@ -1,9 +1,10 @@
-# Aether OS 0.5.0 · Developer desktop preview
+# Aether OS 0.6.0 · Developer desktop preview
 
-Choose one Windows launcher. The three RAM-only launchers discard notes and layout when QEMU closes. All launchers disable guest networking.
+Choose one Windows launcher. RAM-only launchers discard notes and layout on exit. Only Reader connects to websites, through a Windows helper.
 
 | Launcher | Display | Guest memory | Storage |
 | --- | --- | --- | --- |
+| **Run-Reader.cmd** | 1600×900 | 1 GiB | RAM only, Windows HTTPS helper |
 | **Run-Private.cmd** | 1600×900 | 1 GiB | RAM only, no serial file |
 | **Run-Lite.cmd** | 1280×720 | 1 GiB | RAM only, no serial file |
 | **Run-FullHD.cmd** | 1920×1080 fullscreen | 2 GiB | RAM only, no serial file |
@@ -32,7 +33,17 @@ The Aether splash gives way to a working desktop in QEMU. Click inside the guest
 | Terminal | `help`, `fetch`, `mem`, `uptime`, `echo hello`, `clear`, `notes`, `files`, `settings`, `study`, `build`, `focus`. Up and Down recall commands in the persistent launcher. Tab completes a partial command. |
 | Settings | 1–3 select wallpapers. Click pointer speed to switch between 1× and 2×. Ctrl + S saves the layout. |
 
-### Gxsink offline preview
+### Gxsink Reader (experimental)
+
+Run **Run-Reader.cmd** for Cloudflare encrypted DNS or `Run-Reader.cmd google` for Google. Press **Ctrl + L**, type `example.com` and press Enter. Scroll with PgUp/PgDn. Click a link or press its number to preview the destination, then Enter to request it. Alt + B goes back one document. Ctrl + I shows connection details. Alt + W closes Gxsink and drops navigation state. Closing does not cancel a request already sent.
+
+Only short public HTTPS addresses without query strings, credentials or ports work. Reader shows limited ASCII text and six links. Redirects, forms, downloads, images and JavaScript are unsupported. Websites see the host IP. Use public documents only. See [scope and risks](docs/release-06.md).
+
+Reader requires local .tools QEMU, Windows Python 3.14 and the certifi 2026.10.23 CA file in that interpreter's purelib. The helper checks the file digest and fails closed on a mismatch. For a fresh install, use a dedicated Python environment with that package. Never bypass verification. Offline launchers need no Python.
+
+In Terminal try `ls /system` and `cat /system/guide.txt`.
+
+### Gxsink in offline launchers
 
 Click **Gxsink**, press **Alt + G**, enter `gxsink` in Terminal or choose 5 from the launcher. Press Ctrl + L, type `aether://kernel` and press Enter. Use the sidebar, keys 1–5, Backspace or Alt + B (back), Alt + F (forward), Home and Ctrl + I (local page details). Alt + W closes the window and discards its in-memory navigation list. External URLs are blocked. The five bundled guides are text documents. Web browsing, HTML, scripts, downloads and online developer tools are unavailable.
 
@@ -88,4 +99,4 @@ Use `.\dev.ps1 run` after edits to rebuild and open the desktop. The scripts con
 
 The x86-64 Rust kernel boots in a BIOS virtual machine with one emulated CPU, 1 GiB RAM by default and no network, host shares or attached physical drives. Only use the image in QEMU. The original HTML file is an early design reference. The live interface is drawn in Rust inside the guest.
 
-See [0.5 changes and limits](docs/release-05.md), [verification](docs/testing.md), [boot records](docs/boot.md), [architecture and milestones](docs/architecture.md) and [licences](docs/licenses.md).
+See [0.6 changes and limits](docs/release-06.md), [verification](docs/testing.md), [boot records](docs/boot.md), [architecture and milestones](docs/architecture.md) and [licences](docs/licenses.md).

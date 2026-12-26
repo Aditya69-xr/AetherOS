@@ -375,3 +375,34 @@ fn gxsink_and_terminal_clipping_match_full_repaint() {
     }
     assert!(d.browser.is_none());
 }
+#[test]
+fn reader_requires_ram_and_ignores_stale_replies() {
+    let mut d = Desktop::new(1600, 900, Stats::default());
+    d.spaces[0].note.persistent = true;
+    d.enable_reader("Cloudflare");
+    assert!(d.resolver.is_none());
+    d.spaces[0].note.persistent = false;
+    d.enable_reader("Cloudflare");
+    let mut last = 0;
+    for _ in 0..2 {
+        d.key(Key::Ctrl(b'l'));
+        for b in b"example.com" {
+            d.key(Key::Text(*b));
+        }
+        assert!(d.take_request().is_none());
+        d.key_with_router(Key::Enter, |_| Some(5));
+        let (id, url) = d.take_request().unwrap();
+        assert_eq!(url, "https://example.com");
+        assert!(d.take_request().is_none());
+        d.receive_page(last, "TLSv1.3|Stale|Old");
+        assert_eq!(
+            d.browser.as_ref().unwrap().remote.as_ref().unwrap().serial,
+            Some(id)
+        );
+        d.key(Key::Alt(b'w'));
+        d.receive_page(id, "TLSv1.3|Stale|Old");
+        assert!(d.browser.is_none());
+        d.key(Key::Alt(b'g'));
+        last = id;
+    }
+}

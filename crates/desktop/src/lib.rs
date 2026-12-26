@@ -6,6 +6,7 @@ mod gxsink;
 pub mod input;
 mod paint;
 mod ramfs;
+mod reader;
 mod session;
 mod terminal;
 use terminal::Terminal;
@@ -147,6 +148,8 @@ pub struct Desktop {
     y: i32,
     buttons: u8,
     drag: Option<Drag>,
+    resolver: Option<&'static str>,
+    request_id: u32,
     browser: Option<gxsink::Browser>,
     scratch: ramfs::Files,
     reset_armed: bool,
@@ -179,6 +182,8 @@ impl Desktop {
             y: h / 2,
             buttons: 0,
             drag: None,
+            resolver: None,
+            request_id: 0,
             browser: None,
             scratch: Default::default(),
             reset_armed: false,
@@ -322,8 +327,32 @@ impl Desktop {
             );
         }
     }
+    pub fn enable_reader(&mut self, resolver: &'static str) {
+        if !self.spaces[0].note.persistent {
+            self.resolver = Some(resolver);
+            self.browse()
+        }
+    }
+    pub fn take_request(&mut self) -> Option<(u32, String)> {
+        self.resolver?;
+        let p = self.browser.as_mut()?.remote.as_mut()?;
+        if p.serial != Some(0) {
+            return None;
+        }
+        self.request_id = self.request_id.checked_add(1)?;
+        p.serial = Some(self.request_id);
+        Some((self.request_id, p.url.clone()))
+    }
+    pub fn receive_page(&mut self, id: u32, data: &str) {
+        if let Some(page) = self.browser.as_mut().and_then(|b| b.remote.as_mut()) {
+            if id != 0 && page.serial == Some(id) {
+                page.receive(data);
+                self.dirty = true
+            }
+        }
+    }
     fn browse(&mut self) {
-        self.browser = Some(gxsink::Browser::default());
+        self.browser = Some(gxsink::Browser::new(self.resolver));
         self.menu = false;
         self.memory = false;
         self.drag = None;
@@ -412,7 +441,34 @@ impl Desktop {
             let r = s.win[active.unwrap()].r;
             let n = &s.note;
             let damaged = if active == Some(TERM) {
-                s.terminal.prompt_damage(k)
+                let t = &s.terminal;
+                // A successful listing/clear changes just the active pane when
+                // no error, scrollback or transient tip needs clearing.
+                if k == Enter
+                    && !t.pane().error
+                    && t.tip.is_empty()
+                    && t.pane().scroll == 0
+                    && matches!(
+                        prompt.trim(),
+                        "ls" | "dir"
+                            | "clear"
+                            | "help"
+                            | "uname"
+                            | "pwd"
+                            | "fetch"
+                            | "mem"
+                            | "uptime"
+                            | "privacy"
+                            | "ls /tmp"
+                            | "dir /tmp"
+                            | "ls /system"
+                            | "ls /"
+                    )
+                {
+                    Some(t.bounds(r, t.selected()))
+                } else {
+                    t.prompt_damage(k)
+                }
             } else if let Text(ch) = k {
                 // When appending within a single, already unsaved line no
                 // content below it changes. Wraps and status changes fall back.
