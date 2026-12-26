@@ -96,3 +96,21 @@ fn partial_present_matches_full_frame_even_at_edges() {
         }
     }
 }
+#[test]
+fn clipped_region_preserves_other_pixels_and_padding() {
+    for format in [Format::Rgb, Format::Bgr] {
+        for step in [3, 4] {
+            let mut pixels = vec![0xee; 8 * 6 * step];
+            let mut expected = pixels.clone();
+            let mut screen = Screen::new(&mut pixels, 6, 6, 8, step, format).unwrap();
+            screen.update_area(&[0x123456; 36], 3, 2, usize::MAX, 3);
+            let mut reference = Screen::new(&mut expected, 6, 6, 8, step, format).unwrap();
+            for y in 2..5 {
+                for x in 3..6 {
+                    reference.pixel(x, y, [0x12, 0x34, 0x56]);
+                }
+            }
+            assert_eq!(pixels, expected);
+        }
+    }
+}

@@ -37,6 +37,11 @@ pub fn inspect(text: &str) -> Result<Option<(usize, usize)>, &'static str> {
     }
     let Some(mem) = next() else { return Ok(None) };
     memory(mem)?;
+    match next() {
+        None => return Ok(None),
+        Some("ISOLATION_OK ring3=2 faults=2 resumed=1") => (),
+        _ => return Err("missing isolation check"),
+    }
     let Some(irq) = next() else { return Ok(None) };
     let timer = irq
         .strip_prefix("IRQ_OK breakpoint=1 timer=")
@@ -68,7 +73,7 @@ pub fn memory(line: &str) -> Result<(usize, usize), &'static str> {
     let (usable, free) = (parse(usable)?, parse(free)?);
     if !usable.is_multiple_of(4096)
         || !free.is_multiple_of(4096)
-        || usable > 1024 * 1024 * 1024
+        || usable > 2048 * 1024 * 1024
         || usable.saturating_sub(free) < 24 * 1024 * 1024
     {
         return Err("inconsistent frame counts");
@@ -88,7 +93,7 @@ fn dimension(s: &str) -> Result<usize, &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const GOOD: &str = "BOOT_ENTRY\nSERIAL_OK\nFRAMEBUFFER_OK 1024x768\nMEMORY_OK 262287360 237064192\nIRQ_OK breakpoint=1 timer=3 ps2=2\nNOTES_OK disk\nDESKTOP_OK\nAETHER_READY\n";
+    const GOOD: &str = "BOOT_ENTRY\nSERIAL_OK\nFRAMEBUFFER_OK 1024x768\nMEMORY_OK 262287360 237064192\nISOLATION_OK ring3=2 faults=2 resumed=1\nIRQ_OK breakpoint=1 timer=3 ps2=2\nNOTES_OK disk\nDESKTOP_OK\nAETHER_READY\n";
 
     #[test]
     fn accepts_only_complete_records() {
@@ -126,6 +131,8 @@ mod tests {
             GOOD.repeat(2),
             GOOD.replace("disk", "ram"),
             GOOD.replace("timer=3", "timer=0"),
+            GOOD.replace("faults=2", "faults=0"),
+            GOOD.replace("resumed=1", "resumed=0"),
             GOOD.replace("262287360", "4096"),
             GOOD.replace("DESKTOP_OK\n", ""),
             format!("garbage\n{GOOD}"),

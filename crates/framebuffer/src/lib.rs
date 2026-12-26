@@ -77,6 +77,32 @@ impl<'a> Screen<'a> {
 #[cfg(test)]
 mod tests;
 impl Screen<'_> {
+    /// Copy only the changed pixels, preserving row padding and reserved bytes.
+    pub fn update_area(&mut self, image: &[u32], x: usize, y: usize, w: usize, h: usize) {
+        if image.len() != self.width * self.height || x >= self.width || y >= self.height {
+            return;
+        }
+        let end = x.saturating_add(w).min(self.width);
+        for line in y..y.saturating_add(h).min(self.height) {
+            let src = &image[line * self.width + x..line * self.width + end];
+            let start = line * self.pitch + x * self.step;
+            let dest = &mut self.buf[start..start + src.len() * self.step];
+            if self.step == 4 && self.format == Format::Bgr {
+                for (p, d) in src.iter().zip(dest.as_chunks_mut::<4>().0) {
+                    d[..3].copy_from_slice(&p.to_le_bytes()[..3])
+                }
+            } else {
+                for (p, d) in src.iter().zip(dest.chunks_exact_mut(self.step)) {
+                    let [b, g, r, _] = p.to_le_bytes();
+                    d[..3].copy_from_slice(&if self.format == Format::Bgr {
+                        [b, g, r]
+                    } else {
+                        [r, g, b]
+                    });
+                }
+            }
+        }
+    }
     pub fn update_clock(&mut self, image: &[u32]) {
         if self.width * self.height != image.len() {
             return;

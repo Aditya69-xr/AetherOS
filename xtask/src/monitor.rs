@@ -50,6 +50,11 @@ impl Monitor {
         }
     }
 
+    pub fn quit(&mut self) -> Result<()> {
+        self.send(json!({"execute":"quit"}))?;
+        Ok(())
+    }
+
     fn send(&mut self, request: Value) -> Result<Value> {
         writeln!(self.writer, "{request}")?;
         self.writer.flush()?;
@@ -63,6 +68,91 @@ impl Monitor {
         let reply =
             self.send(json!({"execute":"human-monitor-command","arguments":{"command-line":cmd}}))?;
         Ok(reply.as_str().ok_or("invalid monitor response")?.to_owned())
+    }
+    /// Host time to the first changed guest scanout, including the PPM transfer.
+    /// Only use this on a disposable guest. Ignore the live clock.
+    pub fn latency(&mut self, name: &str, (w, h): (usize, usize)) -> Result<()> {
+        let ppm = format!("{name}-sample.ppm");
+        let sample = |m: &mut Self| -> Result<Vec<u8>> {
+            m.send(json!({"execute":"screendump","arguments":{"filename":ppm,"format":"ppm"}}))?;
+            let bytes = std::fs::read(&ppm)?;
+            let header = format!("P6\n{w} {h}\n255\n");
+            if !bytes.starts_with(header.as_bytes()) || bytes.len() != header.len() + w * h * 3 {
+                return Err("bad sample".into());
+            }
+            Ok(bytes)
+        };
+        for key in ["alt-1", "alt-n"] {
+            self.hmp(&format!("sendkey {key} 25"))?;
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        let mut previous = sample(self)?;
+        let offset = previous.len() - (h - 55) * w * 3;
+        let mut times = Vec::new();
+        for _ in 0..21 {
+            std::thread::sleep(Duration::from_millis(45));
+            previous = sample(self)?;
+            let t = Instant::now();
+            self.hmp("sendkey n 15")?;
+            loop {
+                let next = sample(self)?;
+                if next[offset..] != previous[offset..] {
+                    times.push(t.elapsed().as_micros());
+                    break;
+                }
+                if t.elapsed() > Duration::from_secs(3) {
+                    return Err("keypress did not appear".into());
+                }
+            }
+        }
+        std::fs::remove_file(ppm)?;
+        times.remove(0);
+        times.sort_unstable();
+        println!(
+            "LATENCY {w}x{h} 20 keys including PPM scanout median={}us p95={}us worst={}us",
+            (times[9] + times[10]) / 2,
+            times[18],
+            times[19]
+        );
+        Ok(())
+    }
+    pub fn private_devices(&mut self) -> Result<()> {
+        let pci = self.send(json!({"execute":"query-pci"}))?;
+        fn no_nic(item: &Value) -> Result<()> {
+            if let Some(devices) = item.get("devices") {
+                for dev in devices.as_array().ok_or("missing devices")? {
+                    let class = dev["class_info"]["class"]
+                        .as_u64()
+                        .ok_or("missing PCI class")?;
+                    if class >> 8 == 2 {
+                        return Err("network controller attached".into());
+                    }
+                    if let Some(bridge) = dev.get("pci_bridge") {
+                        no_nic(bridge)?
+                    }
+                }
+            }
+            Ok(())
+        }
+        let buses = pci.as_array().ok_or("invalid PCI response")?;
+        if buses.is_empty() || buses[0]["devices"].as_array().is_none_or(Vec::is_empty) {
+            return Err("no PCI inventory".into());
+        }
+        for bus in buses {
+            no_nic(bus)?
+        }
+        let disks = self.send(json!({"execute":"query-block"}))?;
+        let inserted: Vec<_> = disks
+            .as_array()
+            .ok_or("missing block devices")?
+            .iter()
+            .filter_map(|v| v.get("inserted"))
+            .collect();
+        if inserted.len() != 1 || !inserted[0].to_string().contains("aether.img") {
+            return Err("unexpected storage device".into());
+        }
+        println!("Verified boot image only and no PCI network controller");
+        Ok(())
     }
     pub fn inspect_idle(&mut self) -> Result<()> {
         let status = self.send(json!({"execute":"query-status"}))?;
@@ -111,13 +201,20 @@ impl Monitor {
                         .flat_map(|row| row[(w - 85) * 3..].iter().copied())
                         .collect();
                 }
-                Err(e) if start.elapsed() > Duration::from_secs(3) => {
+                Err(e)
+                    if start.elapsed()
+                        > Duration::from_secs(if base.contains("/ram-") { 45 } else { 5 }) =>
+                {
                     self.send(
                         json!({"execute":"screendump","arguments":{"filename":png,"format":"png"}}),
                     )?;
                     return Err(format!("{e}. See {png}").into());
                 }
-                Err(_) => std::thread::sleep(Duration::from_millis(60)),
+                Err(_) => std::thread::sleep(Duration::from_millis(if base.contains("/ram-") {
+                    350
+                } else {
+                    60
+                })),
             }
         };
         std::fs::remove_file(ppm)?;

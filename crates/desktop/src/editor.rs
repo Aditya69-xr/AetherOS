@@ -73,6 +73,48 @@ impl Editor {
         }
         false
     }
+    pub fn shows_tasks(&self) -> bool {
+        self.text.is_empty()
+            || (!self.select
+                && self.pos == self.text.len()
+                && self.text.lines().count() == 3
+                && self
+                    .text
+                    .lines()
+                    .all(|s| s.len() <= 30 && (s.starts_with("[ ] ") || s.starts_with("[x] "))))
+    }
+    pub fn checklist(&mut self, line: usize) {
+        const TEMPLATE: &str = "[ ] Review layout\n[ ] Tune frame pacing\n[ ] Test shortcuts";
+        if self.text.is_empty() && line < 3 {
+            self.remember();
+            self.text = TEMPLATE.into();
+        } else {
+            if self
+                .text
+                .lines()
+                .nth(line)
+                .is_none_or(|s| !s.starts_with("[ ] ") && !s.starts_with("[x] "))
+            {
+                return;
+            }
+            self.remember();
+        }
+        let i = self
+            .text
+            .split('\n')
+            .take(line)
+            .map(|s| s.len() + 1)
+            .sum::<usize>()
+            + 1;
+        let check = if self.text.as_bytes()[i] == b'x' {
+            " "
+        } else {
+            "x"
+        };
+        self.text.replace_range(i..i + 1, check);
+        self.pos = self.text.len();
+        self.select = false;
+    }
     pub fn checkpoint(&mut self) {
         if self.persistent {
             self.pending = true
@@ -102,6 +144,9 @@ impl Editor {
     }
     pub fn key(&mut self, k: Key, width: i32, clipboard: &mut String) {
         use Key::*;
+        if matches!(k,Text(ch) if !(32..=126).contains(&ch)) {
+            return;
+        }
         if matches!(k, Ctrl(b'z' | b'y')) {
             let (from, to) = if k == Ctrl(b'z') {
                 (&mut self.undo, &mut self.redo)

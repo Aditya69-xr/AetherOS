@@ -8,6 +8,7 @@ fn main() {
         |file: &str| Font::from_bytes(fs::read(file).unwrap(), FontSettings::default()).unwrap();
     let regular = load("assets/Lato-Regular.ttf");
     let bold = load("assets/Lato-Bold.ttf");
+    let mono = load("assets/JetBrainsMono-Regular.ttf");
     let mut index = Vec::new();
     let mut pixels = Vec::new();
     for (font, size) in [
@@ -17,6 +18,10 @@ fn main() {
         (&bold, 18.),
         (&bold, 25.),
         (&bold, 36.),
+        (&mono, 19.),
+        (&mono, 15.),
+        (&regular, 19.),
+        (&bold, 21.),
     ] {
         for b in 32u8..=126 {
             let (m, p) = font.rasterize(b as char, size);

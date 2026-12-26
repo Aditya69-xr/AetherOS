@@ -1,21 +1,26 @@
 param(
-    [ValidateSet('doctor','check','test','lint','build','run','launch','smoke','capture','soak','interact')]
+    [ValidateSet('doctor','check','test','lint','build','run','launch','smoke','capture','soak','interact','latency','private','privacy','traffic')]
     [string]$Task = 'doctor',
     [ValidateRange(1,600)][int]$TimeoutSeconds = 45,
-    [ValidateRange(1,7200)][int]$DurationSeconds = 60
+    [ValidateRange(1,7200)][int]$DurationSeconds = 60,
+    [ValidateSet('720','900','1080')][string]$Display = '900',
+    [ValidateSet('256','1024','2048')][string]$Ram = '1024'
 )
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\scripts\environment.ps1"
 
 Invoke-AetherEnvironment $PSScriptRoot {
+    $env:AETHER_DISPLAY = $Display
+    $env:AETHER_RAM = $Ram
     if ($Task -eq 'doctor') { Show-AetherDoctor; return }
     $q = Find-AetherQemu
-    if ($Task -in 'run','launch','smoke','capture','soak','interact' -and !$q) { throw 'QEMU missing. Run .\setup.ps1 -Headless' }
-    if ($Task -eq 'launch') {
+    if ($Task -in 'run','launch','smoke','capture','soak','interact','latency','private','privacy','traffic' -and !$q) { throw 'QEMU missing. Run .\setup.ps1 -Headless' }
+    if ($Task -in 'launch','private') {
         if (!(Test-Path target\release\xtask.exe) -or !(Test-Path target\aether\aether.img)) {
             throw 'Missing build. Run .\setup.ps1 -Headless'
         }
-        Invoke-AetherNative .\target\release\xtask.exe run $q $TimeoutSeconds
+        $mode=if ($Task -eq 'private') { 'private' } else { 'run' }
+        Invoke-AetherNative .\target\release\xtask.exe $mode $q $TimeoutSeconds
         return
     }
     $cargo = Join-Path $sysroot 'bin\cargo.exe'

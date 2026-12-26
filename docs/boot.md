@@ -1,4 +1,8 @@
-# Desktop boot record · 0.3.0
+# Desktop boot records
+
+See [version 0.4](release-04.md) for current test evidence. The earlier profiles and release hashes below apply to their original images only.
+
+## Desktop boot record · 0.3.0
 
 Verified on 25 December 2026 using Windows x86-64, Rust 1.103.0-nightly (33686a574), LLVM 23.1.8 and QEMU 11.2.0. The BIOS image is 2,589,696 bytes. SHA-256 is `A2221179098F362033BC1E73F001165849DABDAFE63AFBC3A56D39D4EA481058`. The machine uses TCG, one CPU, 256 MiB RAM, VGA and no network.
 

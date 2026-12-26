@@ -2,6 +2,7 @@ use super::*;
 #[test]
 fn switching_preserves_notes() {
     let mut d = Desktop::new(1280, 720, Stats::default());
+    d.key(Key::Alt(b'1'));
     d.key(Key::Text(b'a'));
     d.key(Key::Alt(b'3'));
     d.key(Key::Text(b'b'));
@@ -65,6 +66,7 @@ fn failed_save_keeps_both_edits_and_previous_copy() {
 fn layout_is_validated_before_application_and_fits_smaller_screens() {
     let mut d = Desktop::new(1280, 720, Stats::default());
     for k in [
+        Key::Alt(b'1'),
         Key::Text(b'j'),
         Key::Alt(b'l'),
         Key::Alt(b't'),
@@ -90,7 +92,7 @@ fn layout_is_validated_before_application_and_fits_smaller_screens() {
     small.restore_layout(&layout).unwrap();
     assert_eq!(small.theme, 2);
     assert_eq!(small.spaces[0].active(), Some(TERM));
-    assert!(small.spaces[0].history.is_empty());
+    assert!(small.spaces[0].terminal.pane().output.is_empty());
     for s in &small.spaces {
         for win in s.win {
             let r = win.r;
@@ -118,7 +120,7 @@ fn dock_and_clock_damage() {
     let old = d.pixels().to_vec();
     d.motion(Motion {
         dx: 34 - 320,
-        dy: dock(FILES).y + 22 - 200,
+        dy: dock(FILES, 400).y + 22 - 200,
         buttons: 0,
     });
     assert_eq!(d.redraw(s), Damage::None);
@@ -139,4 +141,163 @@ fn dock_and_clock_damage() {
     d.key(Key::Text(b'2'));
     assert_eq!(d.space, 1);
     assert_eq!(d.spaces[1].active(), Some(NOTES));
+}
+fn type_ascii(d: &mut Desktop, s: &str) {
+    for ch in s.bytes() {
+        d.key(Key::Text(ch))
+    }
+}
+
+#[test]
+fn terminal_line_editing_completion_and_paste_guards() {
+    use Key::*;
+    let mut d = Desktop::new(640, 400, Stats::default());
+    d.key(Alt(b't'));
+    type_ascii(&mut d, "cat s");
+    d.key(Tab);
+    assert_eq!(d.spaces[0].terminal.pane().line, "cat Study.txt");
+    d.key(Ctrl(b'u'));
+    type_ascii(&mut d, "echo hllo");
+    d.key(Home);
+    d.key(WordRight);
+    d.key(Right);
+    d.key(Text(b'e'));
+    d.key(Enter);
+    assert_eq!(
+        d.spaces[0].terminal.pane().output.back().unwrap().0,
+        "hello"
+    );
+    d.key(Up);
+    assert_eq!(d.spaces[0].terminal.pane().line, "echo hello");
+    d.key(Down);
+    d.clipboard = "echo one\nclear".into();
+    d.key(ShiftCtrl(b'v'));
+    assert!(d.spaces[0].terminal.pane().line.is_empty());
+    d.clipboard = "echo pasted".into();
+    d.key(ShiftCtrl(b'v'));
+    assert_eq!(d.spaces[0].terminal.pane().line, "echo pasted");
+    d.key(Enter);
+    type_ascii(&mut d, "hello");
+    d.key(Ctrl(b'r'));
+    assert_eq!(d.spaces[0].terminal.pane().line, "echo hello");
+}
+
+#[test]
+fn privacy_control_resets_every_workspace_without_saving_or_removing_notes() {
+    use Key::*;
+    let mut d = Desktop::new(640, 400, Stats::default());
+    d.load_notes([Some("keep".into()), None, None]);
+    for digit in b'1'..=b'3' {
+        d.key(Alt(digit));
+        d.key(Alt(b't'));
+        type_ascii(&mut d, "echo canary");
+        d.key(Enter);
+        d.key(ShiftCtrl(b'd'));
+        d.key(ShiftCtrl(b't'));
+        type_ascii(&mut d, "canary");
+    }
+    d.clipboard = "canary".into();
+    assert!(!d.layout().contains("canary"));
+    d.key(Alt(b'p'));
+    d.key(ShiftCtrl(b'k'));
+    d.key(Esc);
+    assert!(d.clipboard.is_empty());
+    for digit in b'1'..=b'3' {
+        d.key(Alt(digit));
+        d.key(Up);
+        let t = &d.spaces[d.space].terminal;
+        assert_eq!((t.count(), t.panes().len()), (1, 1));
+        assert!(t.pane().output.is_empty() && t.pane().line.is_empty());
+    }
+    assert_eq!(d.spaces[0].note.text, "keep");
+    d.save_pending(|_, _| panic!("privacy action wrote to disk"));
+}
+
+#[test]
+fn partial_render_matches_full_render_on_edits_and_wrapped_lines() {
+    use Key::*;
+    let mut d = Desktop::new(1280, 720, Stats::default());
+    let mut stats = Stats::default();
+    d.redraw(stats);
+    let mut narrow = 0;
+    for k in [
+        Text(b'h'),
+        Text(b'e'),
+        Tab,
+        Enter,
+        Text(b'x'),
+        Back,
+        ShiftCtrl(b'd'),
+        Text(b'l'),
+        Text(b's'),
+        Enter,
+        Up,
+        Home,
+        Right,
+        Delete,
+        Alt(b'1'),
+        Text(b'x'),
+        Text(b'y'),
+        Text(b'z'),
+        Back,
+        Enter,
+        Text(b'k'),
+    ] {
+        let prior = d.pixels().to_vec();
+        d.key(k);
+        if k == Back {
+            stats.seconds += 1
+        }
+        if let Damage::Region(r) = d.redraw(stats) {
+            if r.h <= 40 {
+                narrow += 1
+            }
+            for (i, &before) in prior.iter().enumerate() {
+                let (x, y) = (i as i32 % d.w, i as i32 / d.w);
+                if !(r.contains(x, y) || rect(d.w - 85, 14, 85, 24).contains(x, y)) {
+                    assert_eq!(before, d.pixels()[i], "outside damage for {k:?} at {x},{y}")
+                }
+            }
+            let partial = d.pixels().to_vec();
+            d.dirty = true;
+            d.redraw(stats);
+            assert!(partial == d.pixels(), "stale pixels after {k:?}");
+        }
+    }
+    assert!(narrow >= 6);
+}
+
+#[test]
+fn bounded_terminal_buffers_and_tab_limits() {
+    let mut d = Desktop::new(640, 400, Stats::default());
+    d.load_notes([Some("z".repeat(8192)), None, None]);
+    d.key(Key::Alt(b't'));
+    for _ in 0..12 {
+        type_ascii(&mut d, "cat Study.txt");
+        d.key(Key::Enter);
+    }
+    let p = d.spaces[0].terminal.pane();
+    assert!(p.output.iter().map(|a| a.0.capacity()).sum::<usize>() <= 16384);
+    for _ in 0..8 {
+        d.key(Key::ShiftCtrl(b't'))
+    }
+    assert_eq!(d.spaces[0].terminal.count(), 4);
+    type_ascii(&mut d, &"x".repeat(400));
+    assert_eq!(d.spaces[0].terminal.pane().line.len(), 256);
+    d.key(Key::Alt(b'w'));
+    d.key(Key::Alt(b't'));
+    d.key(Key::Up);
+    assert!(d.spaces[0].terminal.pane().line.is_empty());
+}
+
+#[test]
+fn malformed_layout_records_are_atomic() {
+    let mut d = Desktop::new(640, 400, Stats::default());
+    let valid = d.layout();
+    for i in 0..valid.len() {
+        let mut mutation = valid.clone();
+        mutation.replace_range(i..i + 1, "!");
+        assert!(d.restore_layout(&mutation).is_none());
+        assert_eq!(d.layout(), valid);
+    }
 }

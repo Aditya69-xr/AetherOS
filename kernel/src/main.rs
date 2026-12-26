@@ -40,6 +40,14 @@ fn boot(info: &'static mut BootInfo) -> ! {
     let Some(fb) = info.framebuffer.as_mut() else {
         fail("no framebuffer")
     };
+    let offset = info
+        .physical_memory_offset
+        .into_option()
+        .unwrap_or_else(|| fail("no physical mapping"));
+    // SAFETY: called once before interrupts, using the loader's exclusive map.
+    let mut memory =
+        unsafe { memory::init(&info.memory_regions, offset) }.unwrap_or_else(|s| fail(s));
+    arch::x86_64::display::configure(fb, &mut memory, offset).unwrap_or_else(|s| fail(s));
     let m = fb.info();
     let format = match m.pixel_format {
         PixelFormat::Rgb => Format::Rgb,
@@ -63,14 +71,9 @@ fn boot(info: &'static mut BootInfo) -> ! {
     if let Err(reason) = screen.splash(env!("CARGO_PKG_VERSION")) {
         fail(reason);
     }
-    let offset = info
-        .physical_memory_offset
-        .into_option()
-        .unwrap_or_else(|| fail("no physical mapping"));
-    // SAFETY: called once before interrupts or allocators, with the loader map.
-    let memory = unsafe { memory::init(&info.memory_regions, offset) }.unwrap_or_else(|s| fail(s));
+    devices::init(&mut memory, offset).unwrap_or_else(|s| fail(s));
     let _ = writeln!(Serial, "MEMORY_OK {} {}", memory.usable, memory.free());
-    devices::init().unwrap_or_else(|s| fail(s));
+    let _ = writeln!(Serial, "ISOLATION_OK ring3=2 faults=2 resumed=1");
     let _ = writeln!(
         Serial,
         "IRQ_OK breakpoint=1 timer={} ps2=2",
@@ -140,6 +143,17 @@ fn boot(info: &'static mut BootInfo) -> ! {
         let next = desk.pointer();
         match desk.redraw(stats()) {
             desktop::Damage::Full => screen.present(desk.pixels(), None, next),
+            desktop::Damage::Region(r) => {
+                screen.update_area(
+                    desk.pixels(),
+                    r.x as usize,
+                    r.y as usize,
+                    r.w as usize,
+                    r.h as usize,
+                );
+                screen.update_clock(desk.pixels());
+                screen.present(desk.pixels(), Some(pos), next);
+            }
             desktop::Damage::Clock => {
                 screen.update_clock(desk.pixels());
                 screen.present(desk.pixels(), Some(pos), next);

@@ -27,6 +27,7 @@ impl Scene {
             [Some("Aether".into()), None, Some("z".into())]
         });
         if trial > 0 {
+            desk.key(Key::Alt(b'1'));
             desk.key(Key::Alt(b'l'));
             desk.key(Key::Alt(b's'));
             desk.key(Key::Text(b'2'));
@@ -65,7 +66,15 @@ impl Scene {
         if dx == 0 && dy == 0 {
             self.send(m, &format!("mouse_button {buttons}"))?
         } else {
-            self.send(m, &format!("mouse_move {dx} {dy}"))?
+            // Keep a synthetic jump within the PS/2 FIFO. A physical mouse
+            // sends multiple relative packets during a long movement.
+            let (mut sx, mut sy) = (dx, dy);
+            while sx != 0 || sy != 0 {
+                let (a, b) = (sx.clamp(-240, 240), sy.clamp(-240, 240));
+                self.send(m, &format!("mouse_move {a} {b}"))?;
+                sx -= a;
+                sy -= b;
+            }
         }
         self.desk.motion(Motion { dx, dy, buttons });
         self.desk.save_pending(|_, _| true);
@@ -77,9 +86,38 @@ impl Scene {
         Ok(())
     }
     pub fn exercise(&mut self, m: &mut Monitor, name: &str) -> Result<()> {
-        if self.dims != (1280, 720) {
-            return Err("scripted click test requires the QEMU 1280x720 profile".into());
+        for b in b"ls" {
+            self.key(m, &(*b as char).to_string(), Key::Text(*b))?
         }
+        self.key(m, "ret", Key::Enter)?;
+        self.key(m, "ctrl-shift-d", Key::ShiftCtrl(b'd'))?;
+        for b in b"echo hello" {
+            let code = if *b == 32 {
+                "spc".to_owned()
+            } else {
+                (*b as char).to_string()
+            };
+            self.key(m, &code, Key::Text(*b))?
+        }
+        self.key(m, "ret", Key::Enter)?;
+        let (x, y, _, _) = self.desk.app_bounds(0);
+        for buttons in [0, 1, 0] {
+            self.point(m, x + 34, y + 120, buttons)?
+        }
+        self.check(m, &format!("{name}-build"))?;
+        self.key(m, "alt-t", Key::Alt(b't'))?;
+        self.key(m, "ctrl-shift-t", Key::ShiftCtrl(b't'))?;
+        self.key(m, "h", Key::Text(b'h'))?;
+        self.key(m, "tab", Key::Tab)?;
+        self.check(m, &format!("{name}-completion"))?;
+        self.key(m, "ctrl-shift-k", Key::ShiftCtrl(b'k'))?;
+        self.check(m, &format!("{name}-forgotten"))?;
+        self.key(m, "alt-p", Key::Alt(b'p'))?;
+        self.check(m, &format!("{name}-privacy"))?;
+        self.key(m, "ctrl-shift-k", Key::ShiftCtrl(b'k'))?;
+        self.check(m, &format!("{name}-cleared"))?;
+        self.key(m, "esc", Key::Esc)?;
+        self.key(m, "alt-1", Key::Alt(b'1'))?;
         for b in b"Aether" {
             let key = if *b == b'A' {
                 "shift-a".to_string()
@@ -93,7 +131,8 @@ impl Scene {
         self.key(m, "ctrl-y", Key::Ctrl(b'y'))?;
         // The Save button, followed by a keyboard save on a separate workspace.
         for buttons in [0, 1, 0] {
-            self.point(m, 650, 604, buttons)?
+            let (x, y, w, h) = self.desk.app_bounds(0);
+            self.point(m, x + w - 62, y + h - 24, buttons)?
         }
         self.check(m, &format!("{name}-saved"))?;
         self.key(m, "alt-3", Key::Alt(b'3'))?;
@@ -102,30 +141,34 @@ impl Scene {
         self.check(m, &format!("{name}-focus"))?;
         self.key(m, "alt-1", Key::Alt(b'1'))?;
         for buttons in [0, 1, 0] {
-            self.point(m, 880, 410, buttons)?
+            let (x, y, _, _) = self.desk.app_bounds(1);
+            self.point(m, x + 100, y + 115, buttons)?
         }
         for &b in b"help" {
             self.key(m, &(b as char).to_string(), Key::Text(b))?
         }
         self.key(m, "ret", Key::Enter)?;
         self.check(m, &format!("{name}-terminal"))?;
+        let (x, y, w, h) = self.desk.app_bounds(0);
+        let right = x + w + 103;
+        let bottom = y + h - 48;
         for (x, y, b) in [
-            (300, 205, 0),
-            (300, 205, 1),
-            (505, 145, 1),
-            (505, 145, 0),
-            (915, 550, 0),
-            (915, 550, 1),
-            (1011, 604, 1),
-            (1011, 604, 0),
+            (x + 130, y + 21, 0),
+            (x + 130, y + 21, 1),
+            (x + 245, y - 15, 1),
+            (x + 245, y - 15, 0),
+            (right, bottom, 0),
+            (right, bottom, 1),
+            (right + 50, bottom + 30, 1),
+            (right + 50, bottom + 30, 0),
         ] {
-            self.point(m, x, y, b)?;
+            self.point(m, x, y, b)?
         }
         self.check(m, &format!("{name}-resize"))?;
         self.key(m, "alt-l", Key::Alt(b'l'))?;
         self.check(m, &format!("{name}-tile"))?;
-        self.point(m, 1011, 604, 2)?;
-        self.point(m, 1011, 604, 0)?;
+        self.point(m, right + 50, bottom + 30, 2)?;
+        self.point(m, right + 50, bottom + 30, 0)?;
         self.check(m, &format!("{name}-launcher"))?;
         for buttons in [0, 1, 0] {
             self.point(m, 168, 245, buttons)?
@@ -136,6 +179,26 @@ impl Scene {
         self.key(m, "2", Key::Text(b'2'))?;
         self.key(m, "ctrl-s", Key::Ctrl(b's'))?;
         self.check(m, &format!("{name}-settings"))?;
+        Ok(())
+    }
+}
+
+impl Scene {
+    pub fn ephemeral(dims: (usize, usize)) -> Self {
+        let stats = Stats::default();
+        Self {
+            dims,
+            stats,
+            desk: Desktop::new(dims.0 as i32, dims.1 as i32, stats),
+        }
+    }
+    pub fn ram_note(&mut self, m: &mut Monitor, name: &str) -> Result<()> {
+        self.key(m, "alt-n", Key::Alt(b'n'))?;
+        for b in b"ephemeral" {
+            self.key(m, &(*b as char).to_string(), Key::Text(*b))?
+        }
+        self.key(m, "ctrl-s", Key::Ctrl(b's'))?;
+        self.check(m, &format!("{name}-note"))?;
         Ok(())
     }
 }

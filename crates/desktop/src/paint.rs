@@ -1,11 +1,11 @@
 use alloc::{vec, vec::Vec};
 
 pub const TEXT: u32 = 0xeef5fa;
-pub const DIM: u32 = 0x9db5c2;
-pub const MINT: u32 = 0x8ce7cd;
-pub const EDGE: u32 = 0x2a404b;
-pub const BAR: u32 = 0x0c1922;
-pub const PANEL: u32 = 0x12242e;
+pub const DIM: u32 = 0xa4b4ce;
+pub const MINT: u32 = 0x55f6cd;
+pub const EDGE: u32 = 0x2a3649;
+pub const BAR: u32 = 0x090f1c;
+pub const PANEL: u32 = 0x101827;
 pub const BLUE: u32 = 0x78baff;
 pub const GOLD: u32 = 0xffc57b;
 
@@ -23,6 +23,26 @@ impl Rect {
     pub fn contains(self, x: i32, y: i32) -> bool {
         x >= self.x && y >= self.y && x < self.x + self.w && y < self.y + self.h
     }
+    pub fn intersect(self, b: Self) -> Self {
+        let x = self.x.max(b.x);
+        let y = self.y.max(b.y);
+        rect(
+            x,
+            y,
+            ((self.x + self.w).min(b.x + b.w) - x).max(0),
+            ((self.y + self.h).min(b.y + b.h) - y).max(0),
+        )
+    }
+    pub fn union(self, b: Self) -> Self {
+        let x = self.x.min(b.x);
+        let y = self.y.min(b.y);
+        rect(
+            x,
+            y,
+            (self.x + self.w).max(b.x + b.w) - x,
+            (self.y + self.h).max(b.y + b.h) - y,
+        )
+    }
     pub fn inset(self, d: i32) -> Rect {
         rect(self.x + d, self.y + d, self.w - 2 * d, self.h - 2 * d)
     }
@@ -36,6 +56,12 @@ pub const BODY: usize = 2;
 pub const HEAD: usize = 3;
 pub const TITLE: usize = 4;
 pub const LARGE: usize = 5;
+pub const MONO: usize = 6;
+pub const COMPACT: usize = 7;
+pub const LABEL: usize = 8;
+pub const WINDOW: usize = 9;
+pub const LILAC: u32 = 0xc3bbff;
+pub const INK: u32 = 0x0c1120;
 fn glyph(font: usize, ch: u8) -> &'static [u8] {
     let i = (font * 95 + ch.clamp(32, 126) as usize - 32) * 9;
     &INDEX[i..i + 9]
@@ -135,7 +161,7 @@ impl Canvas {
             let top = y + (g[7] as i8) as i32;
             for j in 0..g[5] as i32 {
                 let py = top + j;
-                if py < 0 || py >= self.h {
+                if py < self.clip.y || py >= self.clip.y + self.clip.h || py < 0 || py >= self.h {
                     continue;
                 }
                 for i in 0..g[4] as i32 {
@@ -152,7 +178,7 @@ impl Canvas {
         x
     }
     pub fn center(&mut self, r: Rect, s: &str, font: usize, c: u32) {
-        let h = [13, 14, 16, 18, 25, 36][font];
+        let h = [13, 14, 16, 18, 25, 36, 19, 15, 19, 21][font];
         self.text(
             r.x + (r.w - width(font, s)) / 2,
             r.y + (r.h - h) / 2 - 2,
@@ -164,11 +190,11 @@ impl Canvas {
     pub fn shadow(&mut self, r: Rect) {
         for k in 0..12 {
             let t = rect(r.x - k, r.y + 7 - k, r.w + k * 2, r.h + k * 2);
-            for y in t.y.max(0)..(t.y + t.h).min(self.h) {
+            for y in t.y.max(self.clip.y)..(t.y + t.h).min(self.clip.y + self.clip.h) {
                 let d = (y - t.y).min(t.y + t.h - 1 - y);
                 let pad = (10 - d).max(0) / 2;
-                let x0 = (t.x + pad).max(0);
-                let x1 = (t.x + t.w - pad).min(self.w);
+                let x0 = (t.x + pad).max(self.clip.x);
+                let x1 = (t.x + t.w - pad).min(self.clip.x + self.clip.w);
                 // Skip the opaque centre of the window, including when dragging.
                 let mid = y > r.y + 12 && y < r.y + r.h - 12;
                 let (left, right) = if mid {
@@ -185,77 +211,93 @@ impl Canvas {
     }
 }
 
-// The wallpaper is built in RAM once per palette change. Each ribbon uses
-// two cubic curves sampled by column and a precomputed colour ramp.
+// Cubic interpolation across a ribbon silhouette, in thousandths of the
+// display height. No float or texture fetch is needed in the guest.
+fn spline(knots: &[i32; 11], x: i32, w: i32) -> i32 {
+    let u = x * 10 * 1024 / w;
+    let i = (u / 1024) as usize;
+    let t = u % 1024;
+    let [a, b, c, d] = [
+        knots[i.saturating_sub(1)],
+        knots[i],
+        knots[i + 1],
+        knots[(i + 2).min(10)],
+    ];
+    let a3 = -a + 3 * b - 3 * c + d;
+    let a2 = 2 * a - 5 * b + 4 * c - d;
+    b + (((a3 * t / 1024 + a2) * t / 1024 + c - a) * t / 2048)
+}
 pub fn wallpaper(w: i32, h: i32, theme: usize, data: &mut [u32]) {
-    let (base, glow, high, mid, low) = match theme {
-        1 => (0x140f29, 0x524777, 0xfcbabe, 0xa57ddd, 0x424293),
-        2 => (0x0e1c29, 0x24384d, 0x85bddb, 0x4a6c92, 0x22334a),
-        _ => (0x061322, 0x19545f, 0x82f6d9, 0x159c93, 0x236697),
+    let (base, light, jade, blue, pearl) = match theme {
+        1 => (0x100d20, 0x301434, 0xe2699e, 0x7850d8, 0xffceac),
+        2 => (0x090e18, 0x141f35, 0x73869e, 0x455b8d, 0xb1d6ff),
+        _ => (0x030918, 0x062545, 0x09c9cc, 0x355cea, 0x81ffef),
     };
-    debug_assert_eq!(data.len(), (w * h) as usize);
-    let mut ramp = [[0; 256]; 3];
-    for (i, colors) in ramp.iter_mut().enumerate() {
-        let rim = [high, mid, 0x75c5f1][i];
-        let inner = [mid, low, low][i];
-        for (j, p) in colors.iter_mut().enumerate() {
-            let t = j as u32;
-            *p = if t < 4 {
-                mix(rim, inner, t * 30)
-            } else if t < 64 {
-                mix(inner, base, (t - 4) * 3)
-            } else if t < 160 {
-                mix(mix(inner, base, 180), base, (t - 64) / 2)
-            } else {
-                mix(base, inner, (t - 160) * 2)
-            };
-            if j % 6 == 0 && t > 7 {
-                *p = mix(*p, rim, 7)
-            }
-        }
-    }
+    let shapes = [
+        (
+            [-200, -140, -70, 32, 138, 190, 153, 32, -32, -127, -255],
+            [298, 347, 374, 388, 359, 321, 231, 124, 168, 98, -140],
+            blue,
+        ),
+        (
+            [1280, 1140, 980, 863, 782, 790, 791, 635, 468, 201, -158],
+            [1460, 1240, 1040, 962, 956, 951, 920, 732, 558, 367, 85],
+            blue,
+        ),
+        (
+            [1120, 1040, 912, 806, 804, 846, 754, 451, 205, 35, -138],
+            [1254, 1110, 990, 943, 969, 929, 864, 621, 350, 213, -60],
+            jade,
+        ),
+        (
+            [1015, 927, 873, 901, 945, 895, 634, 353, 158, -45, -162],
+            [1236, 1060, 945, 920, 974, 1012, 890, 517, 223, 105, -81],
+            jade,
+        ),
+        (
+            [1084, 940, 890, 890, 926, 920, 821, 619, 472, 362, 121],
+            [1170, 1133, 1050, 940, 984, 1008, 861, 702, 531, 381, 240],
+            blue,
+        ),
+    ];
     for x in 0..w {
-        let t = x as u32 * 8192 / w as u32;
-        let u = 8192 - t;
-        let curve = |[a, b, c, d]: [i64; 4]| {
-            let (u, t) = (u as i64, t as i64);
-            (((a * u * u * u + 3 * b * u * u * t + 3 * c * u * t * t + d * t * t * t) * h as i64)
-                >> 39) as i32
-                / 1000
-        };
-        let bands = [
-            (
-                curve([350, 950, -450, -140]),
-                curve([730, 1020, -240, 300]),
-                1,
-            ),
-            (curve([600, 355, -315, 405]), curve([770, 570, 10, 840]), 0),
-            (
-                curve([890, 1220, -75, 204]),
-                curve([1550, 1360, 220, 1030]),
-                0,
-            ),
-            (
-                curve([790, 340, 1300, 585]),
-                curve([1200, 560, 1530, 990]),
-                1,
-            ),
-            (
-                curve([1040, 1410, 510, 804]),
-                curve([1420, 1530, 790, 1220]),
-                2,
-            ),
-        ];
-        let light = (t.min(u) / 16).min(255);
+        let g = x * 256 / w;
+        let bg = mix(base, light, (g - 80).unsigned_abs().min(160));
         for y in 0..h {
-            let mut p = mix(base, glow, light / 2 + ((y as u32 * 100) / h as u32));
-            for (a, b, idx) in bands {
-                if y >= a && y < b {
-                    let n = (y - a) * 255 / (b - a);
-                    p = mix(ramp[idx][n as usize], p, 25 + light / 6);
-                }
+            data[(y * w + x) as usize] = bg
+        }
+        for (k, (top, bot, color)) in shapes.iter().enumerate() {
+            let a = spline(top, x, w) * h / 1000;
+            let b = spline(bot, x, w) * h / 1000;
+            if b <= a {
+                continue;
             }
-            data[(y * w + x) as usize] = p;
+            let tint = if *color == jade {
+                mix(blue, jade, (g * 2).min(256) as u32)
+            } else {
+                *color
+            };
+            let rim = if *color == jade { pearl } else { 0x98cfff };
+            let fade = if k == 0 {
+                (g - 45).clamp(0, 205)
+            } else {
+                (144 + (g - 110).abs() * 2).min(250)
+            };
+            for y in a.max(0)..b.min(h) {
+                let f = (y - a) * 512 / (b - a);
+                let edge = f.min(512 - f);
+                let band = match k % 3 {
+                    0 => (f - 105).abs(),
+                    1 => (f - 425).abs(),
+                    _ => (f - 238).abs(),
+                };
+                let strength = (265 - edge / 3 - band / 3).clamp(28, 255);
+                let mut col = mix(base, tint, strength as u32);
+                let shine = ((30 - edge * 2).max(0) * 4 + (110 - band).max(0)).min(235);
+                col = mix(col, rim, shine as u32);
+                let p = &mut data[(y * w + x) as usize];
+                *p = mix(*p, col, fade as u32);
+            }
         }
     }
 }

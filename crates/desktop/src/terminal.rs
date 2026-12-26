@@ -1,0 +1,662 @@
+//! A bounded local command interpreter. No subprocess, host bridge, disk
+//! history or escape interpreter. Each tab has its own independent panes.
+use super::*;
+use alloc::{collections::VecDeque, vec};
+const COMMANDS: &[&str] = &[
+    "help", "ls", "pwd", "cat", "wc", "echo", "fetch", "mem", "uptime", "clear", "forget",
+    "privacy", "notes", "files", "settings", "study", "build", "focus", "split", "newtab",
+];
+const LIMIT: usize = 256;
+const OUTPUT: usize = 128;
+const HISTORY: usize = 40;
+const TABS: usize = 4;
+
+#[derive(Default)]
+pub(super) struct Pane {
+    pub line: String,
+    prompt: core::cell::Cell<Option<Rect>>,
+    pub cursor: usize,
+    pub output: VecDeque<(String, u32)>,
+    pub scroll: usize,
+    pub palette: bool,
+    pub quiet: bool,
+    pub error: bool,
+    history: VecDeque<String>,
+    draft: String,
+    recall: Option<usize>,
+}
+impl Pane {
+    fn push(&mut self, text: String, color: u32) {
+        // A line can be as large as a note. Bound bytes as well as entries.
+        let mut bytes = self.output.iter().map(|v| v.0.capacity()).sum::<usize>() + text.capacity();
+        while self.output.len() >= OUTPUT || bytes > 16384 {
+            let Some((old, _)) = self.output.pop_front() else {
+                break;
+            };
+            bytes = bytes.saturating_sub(old.capacity());
+        }
+        self.output.push_back((text, color));
+        self.scroll = 0;
+    }
+    fn set(&mut self, s: String) {
+        self.line = s;
+        self.cursor = self.line.len()
+    }
+    fn remember(&mut self, cmd: &str) {
+        if cmd.starts_with(' ') || self.history.back().is_some_and(|s| s == cmd) {
+            return;
+        }
+        if self.history.len() == HISTORY {
+            self.history.pop_front();
+        }
+        self.history.push_back(cmd.into());
+    }
+    fn navigate(&mut self, k: Key) {
+        let n = self.history.len();
+        let current = self.recall.unwrap_or(n);
+        if current == n {
+            self.draft.clone_from(&self.line)
+        }
+        let next = match k {
+            Key::Up => current.saturating_sub(1),
+            Key::Ctrl(b'r') => (0..current)
+                .rev()
+                .find(|&i| self.history[i].contains(&self.draft))
+                .unwrap_or(current),
+            _ => (current + 1).min(n),
+        };
+        self.recall = (next < n).then_some(next);
+        self.set(self.history.get(next).unwrap_or(&self.draft).clone());
+    }
+    pub fn suggestion(&self) -> Option<&'static str> {
+        if self.line.is_empty() {
+            return None;
+        }
+        COMMANDS
+            .iter()
+            .copied()
+            .chain([
+                "cat Study.txt",
+                "cat Build.txt",
+                "cat Focus.txt",
+                "wc Study.txt",
+                "wc Build.txt",
+                "wc Focus.txt",
+            ])
+            .find(|s| {
+                s.len() > self.line.len()
+                    && s[..self.line.len()].eq_ignore_ascii_case(&self.line)
+                    && (self.line.contains(' ') || !s.contains(' '))
+            })
+    }
+    fn edit(&mut self, k: Key, clipboard: &mut String) -> &'static str {
+        use Key::*;
+        if matches!(k, Up | Down | Ctrl(b'r')) {
+            self.navigate(k);
+            return "";
+        }
+        if matches!(
+            k,
+            Text(_) | Back | Delete | Tab | Ctrl(b'u'..=b'w') | ShiftCtrl(b'v')
+        ) {
+            self.recall = None;
+            self.scroll = 0
+        }
+        match k {
+            Text(ch) if (32..=126).contains(&ch) && self.line.len() < LIMIT => {
+                self.line.insert(self.cursor, ch as char);
+                self.cursor += 1
+            }
+            Left => self.cursor = self.cursor.saturating_sub(1),
+            Right => self.cursor = (self.cursor + 1).min(self.line.len()),
+            WordLeft | Ctrl(b'w') => {
+                let end = self.cursor;
+                let bytes = self.line.as_bytes();
+                while self.cursor > 0 && bytes[self.cursor - 1] == b' ' {
+                    self.cursor -= 1
+                }
+                while self.cursor > 0 && bytes[self.cursor - 1] != b' ' {
+                    self.cursor -= 1
+                }
+                if k == Ctrl(b'w') {
+                    self.line.replace_range(self.cursor..end, "")
+                }
+            }
+            WordRight => {
+                let bytes = self.line.as_bytes();
+                while self.cursor < bytes.len() && bytes[self.cursor] != b' ' {
+                    self.cursor += 1
+                }
+                while self.cursor < bytes.len() && bytes[self.cursor] == b' ' {
+                    self.cursor += 1
+                }
+            }
+            Home | Ctrl(b'a') => self.cursor = 0,
+            End | Ctrl(b'e') => self.cursor = self.line.len(),
+            PgUp => self.scroll = (self.scroll + 4).min(self.output.len().saturating_sub(1)),
+            PgDown => self.scroll = self.scroll.saturating_sub(4),
+            Back if self.cursor > 0 => {
+                self.cursor -= 1;
+                self.line.remove(self.cursor);
+            }
+            Delete if self.cursor < self.line.len() => {
+                self.line.remove(self.cursor);
+            }
+            Ctrl(b'l') => {
+                self.output.clear();
+                self.scroll = 0;
+                self.quiet = true
+            }
+            Ctrl(b'u' | b'c') | Esc => {
+                self.set(String::new());
+                self.recall = None;
+                self.draft.clear();
+                self.scroll = 0;
+                self.palette = false
+            }
+            Tab => {
+                if let Some(first) = self.suggestion() {
+                    self.set(first.into())
+                }
+            }
+            ShiftCtrl(b'p') => self.palette = !self.palette,
+            ShiftCtrl(b'c') => {
+                clipboard.clone_from(&self.line);
+                return "Copied input";
+            }
+            ShiftCtrl(b'v') | Ctrl(b'v') => {
+                if !clipboard.bytes().all(|b| (32..=126).contains(&b)) {
+                    return "Blocked multiline paste";
+                }
+                if self.line.len() + clipboard.len() > LIMIT {
+                    return "Paste too long";
+                }
+                self.line.insert_str(self.cursor, clipboard);
+                self.cursor += clipboard.len();
+            }
+            _ => (),
+        }
+        ""
+    }
+}
+#[derive(Default)]
+struct TabState {
+    panes: Vec<Pane>,
+    selected: usize,
+}
+impl TabState {
+    fn new() -> Self {
+        Self {
+            panes: vec![Pane::default()],
+            selected: 0,
+        }
+    }
+}
+pub(super) struct Terminal {
+    tabs: Vec<TabState>,
+    pub tab: usize,
+    pub tip: &'static str,
+}
+impl Terminal {
+    pub fn new(build: bool) -> Self {
+        let mut s = Self {
+            tabs: vec![TabState::new()],
+            tab: 0,
+            tip: "",
+        };
+        if build {
+            s.split();
+            s.tabs[0].selected = 0;
+            s.tabs.push(TabState::new())
+        }
+        s
+    }
+    // Line editing without a mode change leaves the transcript and tabs intact.
+    pub fn prompt_damage(&self, k: Key) -> Option<Rect> {
+        let p = self.pane();
+        if self.tip.is_empty()
+            && !p.palette
+            && p.scroll == 0
+            && matches!(
+                k,
+                Key::Text(_)
+                    | Key::Left
+                    | Key::Right
+                    | Key::WordLeft
+                    | Key::WordRight
+                    | Key::Home
+                    | Key::End
+                    | Key::Back
+                    | Key::Delete
+                    | Key::Up
+                    | Key::Down
+            )
+        {
+            p.prompt.get()
+        } else {
+            None
+        }
+    }
+    pub fn pane(&self) -> &Pane {
+        let t = &self.tabs[self.tab];
+        &t.panes[t.selected]
+    }
+    fn current(&mut self) -> &mut Pane {
+        let t = &mut self.tabs[self.tab];
+        &mut t.panes[t.selected]
+    }
+    pub fn count(&self) -> usize {
+        self.tabs.len()
+    }
+    pub fn panes(&self) -> &[Pane] {
+        &self.tabs[self.tab].panes
+    }
+    pub fn selected(&self) -> usize {
+        self.tabs[self.tab].selected
+    }
+    fn split(&mut self) {
+        let t = &mut self.tabs[self.tab];
+        if t.panes.len() == 1 {
+            t.panes.push(Pane::default());
+            t.selected = 1
+        } else {
+            t.selected = 1 - t.selected
+        }
+    }
+    fn add(&mut self) {
+        if self.tabs.len() == TABS {
+            self.tip = "Four tabs open";
+            return;
+        }
+        self.tab = self.tabs.len();
+        self.tabs.push(TabState::new())
+    }
+    fn close(&mut self) {
+        let t = &mut self.tabs[self.tab];
+        if t.panes.len() > 1 {
+            t.panes.remove(t.selected);
+            t.selected = 0
+        } else if self.tabs.len() > 1 {
+            self.tabs.remove(self.tab);
+            self.tab = self.tab.min(self.tabs.len() - 1)
+        } else {
+            *self = Self::new(false)
+        }
+    }
+    pub fn change(&mut self, k: Key, clipboard: &mut String) {
+        self.tip = "";
+        match k {
+            Key::ShiftCtrl(b't') => self.add(),
+            Key::ShiftCtrl(b'd') => self.split(),
+            Key::ShiftCtrl(b'w') => self.close(),
+            Key::ShiftCtrl(b'k') => self.forget(clipboard),
+            Key::Ctrl(n @ b'1'..=b'4') if ((n - b'1') as usize) < self.tabs.len() => {
+                self.tab = (n - b'1') as usize
+            }
+            _ => self.tip = self.current().edit(k, clipboard),
+        }
+    }
+    fn forget(&mut self, clipboard: &mut String) {
+        *self = Self::new(false);
+        clipboard.clear();
+        clipboard.shrink_to_fit();
+        self.tip = "Session cleared"
+    }
+    pub fn visible_split(&self, r: Rect) -> bool {
+        self.panes().len() == 2 && r.h >= 365
+    }
+    pub fn bounds(&self, r: Rect, i: usize) -> Rect {
+        let h = r.h - 118;
+        let split = self.visible_split(r);
+        let dy = if i == 1 && split { h / 2 } else { 0 };
+        rect(
+            r.x + 3,
+            r.y + 86 + dy,
+            r.w - 6,
+            if split && i == 0 { h / 2 } else { h - dy },
+        )
+    }
+    pub fn tab_width(&self, r: Rect) -> i32 {
+        ((r.w - 147) / self.count() as i32).min(113)
+    }
+    pub fn click(&mut self, r: Rect, x: i32, y: i32) {
+        self.tip = "";
+        if y < r.y + 86 {
+            let tab_w = self.tab_width(r);
+            let dx = x - r.x - 10;
+            let after = tab_w * self.count() as i32;
+            if dx >= 0 && dx < after {
+                self.tab = (dx / tab_w) as usize
+            } else if dx >= after && dx < after + 40 {
+                self.add()
+            } else if dx >= after + 40 && dx < after + 80 {
+                self.split()
+            } else if dx >= after + 80 && dx < after + 120 {
+                self.close()
+            }
+        } else if y < r.y + r.h - 32 && self.visible_split(r) {
+            self.tabs[self.tab].selected = usize::from(y >= self.bounds(r, 1).y)
+        }
+    }
+}
+impl Desktop {
+    pub(super) fn command(&mut self) {
+        let t = &mut self.spaces[self.space].terminal;
+        t.tip = "";
+        let p = t.current();
+        if p.palette {
+            if let Some(s) = p.suggestion() {
+                p.set(s.into())
+            }
+            p.palette = false;
+            return;
+        }
+        let raw = core::mem::take(&mut p.line);
+        p.cursor = 0;
+        p.draft.clear();
+        p.recall = None;
+        p.scroll = 0;
+        let line = raw.trim();
+        if line.is_empty() {
+            return;
+        }
+        if line == "forget" {
+            t.forget(&mut self.clipboard);
+            return;
+        }
+        p.remember(&raw);
+        p.error = false;
+        p.push(format!("> {line}"), MINT);
+        match line {
+            "help" => {
+                p.push("ls  pwd  cat  wc  echo  fetch  mem  uptime".into(), LILAC);
+                p.push("study  build  focus  notes  files  settings".into(), TEXT);
+                p.push("split  newtab  clear  privacy  forget".into(), TEXT);
+                p.push(
+                    "Tab complete   Ctrl+R recall   Ctrl+Shift+P commands".into(),
+                    DIM,
+                );
+            }
+            "ls" => p.push("Study.txt   Build.txt   Focus.txt".into(), LILAC),
+            "pwd" => p.push("/notes".into(), TEXT),
+            "fetch" => p.push(
+                format!(
+                    "Aether OS {}   x86_64   {}x{}",
+                    env!("CARGO_PKG_VERSION"),
+                    self.w,
+                    self.h
+                ),
+                LILAC,
+            ),
+            "mem" => p.push(
+                format!(
+                    "Free {} MiB   Heap {} KiB used",
+                    self.stats.free >> 20,
+                    self.stats.used >> 10
+                ),
+                TEXT,
+            ),
+            "uptime" => p.push(format!("{} seconds", self.stats.seconds), TEXT),
+            "clear" => {
+                p.output.clear();
+                p.scroll = 0;
+                p.quiet = true
+            }
+            "privacy" => {
+                p.push(
+                    "Offline. Terminal history stays in this session.".into(),
+                    MINT,
+                );
+                p.push("forget clears tabs and the guest clipboard.".into(), TEXT)
+            }
+            "notes" => self.open(NOTES),
+            "files" => self.open(FILES),
+            "settings" => self.open(SETTINGS),
+            "study" => self.workspace(0),
+            "build" => self.workspace(1),
+            "focus" => self.workspace(2),
+            "split" => t.split(),
+            "newtab" => t.add(),
+            "echo" => p.push(String::new(), TEXT),
+            _ if line.starts_with("echo ") => p.push(line[5..].into(), TEXT),
+            _ if line.starts_with("cat ") || line.starts_with("wc ") => {
+                let name = line.split_once(' ').unwrap().1.trim();
+                let Some(i) = SPACES
+                    .iter()
+                    .position(|s| name.eq_ignore_ascii_case(&format!("{s}.txt")))
+                else {
+                    p.error = true;
+                    p.push("Unknown note. Use ls.".into(), GOLD);
+                    return;
+                };
+                let text = self.spaces[i].note.text.clone();
+                let p = self.spaces[self.space].terminal.current();
+                if line.starts_with("wc ") {
+                    p.push(
+                        format!(
+                            "{} lines  {} words  {} bytes",
+                            text.lines().count(),
+                            text.split_ascii_whitespace().count(),
+                            text.len()
+                        ),
+                        TEXT,
+                    )
+                } else if text.is_empty() {
+                    p.push("Empty note".into(), DIM)
+                } else {
+                    for row in text.lines() {
+                        p.push(row.into(), TEXT)
+                    }
+                }
+            }
+            _ => {
+                p.error = true;
+                p.push("Unknown command. Type help.".into(), GOLD)
+            }
+        }
+    }
+}
+
+pub(super) fn draw(c: &mut Canvas, r: Rect, t: &Terminal, focused: bool) {
+    let clip = c.clip;
+    let y = r.y + TITLEBAR;
+    let w = t.tab_width(r);
+    c.fill(rect(r.x + 1, y, r.w - 2, 42), 0x101625);
+    c.fill(rect(r.x, y + 41, r.w, 1), EDGE);
+    for i in 0..t.count() {
+        let b = rect(r.x + 10 + i as i32 * w, y, w, 40);
+        let color = if i == t.tab { TEXT } else { DIM };
+        let label = if w < 68 {
+            format!("{}", i + 1)
+        } else {
+            ["shell", "tools", "shell 3", "shell 4"][i].into()
+        };
+        c.center(b, &label, if w < 88 { BOLD } else { LABEL }, color);
+        if i == t.tab {
+            c.fill(rect(b.x + 5, y + 39, w - 10, 3), MINT)
+        }
+    }
+    let x = r.x + 10 + t.count() as i32 * w;
+    c.fill(rect(x + 19, y + 13, 2, 16), DIM);
+    c.fill(rect(x + 12, y + 20, 16, 2), DIM);
+    c.round(rect(x + 50, y + 13, 20, 16), 3, DIM);
+    c.fill(rect(x + 52, y + 15, 7, 12), INK);
+    c.fill(rect(x + 61, y + 15, 7, 12), INK);
+    c.line(x + 94, y + 15, x + 106, y + 27, 1, DIM);
+    c.line(x + 106, y + 15, x + 94, y + 27, 1, DIM);
+    if r.w > 800 {
+        c.text(
+            r.x + r.w - 195,
+            y + 12,
+            "Ctrl + Shift + P    Commands",
+            SMALL,
+            DIM,
+        );
+    }
+    for (i, p) in t.panes().iter().enumerate() {
+        if !t.visible_split(r) && i != t.selected() {
+            continue;
+        }
+        let b = t.bounds(r, i);
+        c.clip = b.intersect(clip);
+        if c.clip.w > 0 && c.clip.h > 0 {
+            draw_pane(c, p, b, focused && i == t.selected(), i)
+        }
+        c.clip = clip;
+    }
+    if t.visible_split(r) {
+        let b = t.bounds(r, 1);
+        c.fill(rect(b.x, b.y, b.w, 1), 0x374159);
+    }
+    let bottom = r.y + r.h - 32;
+    c.fill(rect(r.x + 1, bottom, r.w - 2, 1), EDGE);
+    c.dot(
+        r.x + 22,
+        bottom + 16,
+        4,
+        if t.pane().error { GOLD } else { MINT },
+    );
+    let status = if !t.tip.is_empty() {
+        t.tip
+    } else if t.pane().scroll != 0 {
+        "Scrollback    PgDn"
+    } else if t.pane().error {
+        "Command failed"
+    } else {
+        "Local"
+    };
+    c.text(r.x + 35, bottom + 7, status, BOLD, DIM);
+    if r.w >= 620 {
+        c.text(
+            r.x + r.w - 348,
+            bottom + 7,
+            "History in RAM    /    Ctrl + Shift + K to forget",
+            SMALL,
+            DIM,
+        );
+    }
+    c.text(r.x + r.w - 76, bottom + 7, "ASCII", BOLD, DIM);
+}
+fn draw_pane(c: &mut Canvas, p: &Pane, b: Rect, active: bool, index: usize) {
+    let wide = b.w >= 610;
+    let font = if wide { MONO } else { COMPACT };
+    let cell = advance(font, b' ');
+    let line = if wide { 29 } else { 23 };
+    let x = b.x + if wide { 26 } else { 15 };
+    let top = b.y + if b.h > 180 { 19 } else { 9 };
+    let cols = ((b.w - 2 * (x - b.x)) / cell).max(8) as usize;
+    let rows = ((b.y + b.h - top - 5) / line).max(2);
+    let mut y = top;
+    if active {
+        c.fill(rect(b.x, b.y + 12, 2, 24), MINT)
+    }
+    if p.palette {
+        c.text(x, y, "COMMANDS    /    Enter to complete", BOLD, MINT);
+        y += line;
+        for cmd in COMMANDS
+            .iter()
+            .filter(|s| s.starts_with(&p.line))
+            .take((rows - 2) as usize)
+        {
+            c.text(x, y, cmd, font, LILAC);
+            y += line;
+        }
+    } else if p.output.is_empty() {
+        if !p.quiet && rows >= 4 {
+            c.text(x, y, "dev", font, MINT);
+            c.text(x + cell * 5, y, "/notes", font, LILAC);
+            y += line;
+            if index == 0 {
+                c.text(
+                    x,
+                    y,
+                    if wide {
+                        "Study.txt    Build.txt    Focus.txt"
+                    } else {
+                        "ls    cat    wc    help"
+                    },
+                    font,
+                    TEXT,
+                );
+                y += line;
+                if rows >= 6 {
+                    c.text(
+                        x,
+                        y,
+                        if wide {
+                            "Tab  complete     Ctrl+R  history     help  commands"
+                        } else {
+                            "Tab  complete    Ctrl+R  recall"
+                        },
+                        COMPACT,
+                        DIM,
+                    );
+                    y += line
+                }
+            } else {
+                c.text(
+                    x,
+                    y,
+                    if wide {
+                        "Ctrl+Shift+T  new tab     Ctrl+Shift+D  switch pane"
+                    } else {
+                        "help   /   commands"
+                    },
+                    COMPACT,
+                    DIM,
+                );
+                y += line;
+            }
+            y += line / 3;
+        }
+    } else {
+        let mut visible = Vec::new();
+        for (value, color) in p.output.iter().rev().skip(p.scroll) {
+            if value.is_empty() {
+                visible.push(("", *color))
+            }
+            for chunk in value.as_bytes().chunks(cols).rev() {
+                if visible.len() >= rows as usize - 1 {
+                    break;
+                }
+                visible.push((core::str::from_utf8(chunk).unwrap_or("?"), *color));
+            }
+            if visible.len() >= rows as usize - 1 {
+                break;
+            }
+        }
+        for (text, color) in visible.into_iter().rev() {
+            c.text(x, y, text, font, color);
+            y += line;
+        }
+    }
+    y = y.min(b.y + b.h - line - 3);
+    p.prompt
+        .set(Some(rect(b.x, y - 4, b.w, line + 6).intersect(b)));
+    let begin = p.cursor.saturating_sub(cols - 4);
+    let end = p.line.len().min(begin + cols - 2);
+    let start = x + cell * 2;
+    c.text(x, y, ">", font, if active { MINT } else { DIM });
+    c.text(start, y, &p.line[begin..end], font, TEXT);
+    let cursor = start + cell * (p.cursor - begin) as i32;
+    if active && p.cursor == p.line.len() {
+        if let Some(s) = p.suggestion() {
+            c.text(cursor, y, &s[p.line.len()..], font, 0x68768c);
+        }
+    }
+    if active {
+        c.fill(
+            rect(
+                cursor,
+                y + 1,
+                if p.cursor == p.line.len() && p.suggestion().is_none() {
+                    cell - 1
+                } else {
+                    2
+                },
+                line - 6,
+            ),
+            MINT,
+        )
+    }
+}

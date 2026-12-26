@@ -1,6 +1,8 @@
 # Aether architecture
 
-## Desktop preview, version 0.3.0
+See [0.4.0](release-04.md) for current graphics, isolation and private launch details.
+
+## Historical desktop preview, version 0.3.0
 
 Windows runs the project-local Rust build and QEMU. The guest uses a BIOS loader and runs the Aether kernel on a single virtual x86-64 CPU. The host passes a snapshot of the raw boot image, a separate notes disk and a serial file. The desktop, pointer, window state, editing and disk I/O all run in the guest. QMP is present only in verification runs, on private pipes.
 

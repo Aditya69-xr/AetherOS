@@ -1,7 +1,7 @@
 # Aether OS and Gxsink
 ## Desktop and browser design for review
 
-**25 December 2026 · Aether 0.3.0 · baseline 83be6dc · implementation awaiting approval**
+**25 December 2026 · Aether 0.3.0 · baseline 83be6dc · implementation approved · see [0.4 status](release-04.md)**
 
 **Recommendation.** Ship the display, memory and terminal improvements as the first usable increment. Keep Aether offline while adding isolated user processes. Evaluate WPE WebKit first for a native browser, with Chromium as the security comparison. Neither is approved for an Aether release yet. Use **Gxsink** as the working name.
 
@@ -174,4 +174,4 @@ Each milestone is a runnable increment. Split further into small tested changes 
 - Traffic tests use a disposable guest on an isolated virtual switch, a host-side capture and a local DNS, HTTPS and proxy fixture set. No route to the public internet. Start before boot and run past shutdown. Check packet destinations and timing against narrowly scoped expectations for each action, plus synthetic server logs to catch extra requests over an allowed encrypted connection. Include a deliberate extra connection to the fixture as a negative control. Missing capture, dropped packets or a failed negative control invalidate the run. Keep the ordinary VM network disabled.
 - After each milestone record the commit and build hash, supported workload, reproducible commands, passing and failing tests, untested cases, resource measurements, residual risks and the next decision. Keep synthetic evidence free of real browsing or note contents.
 
-**Approval requested.** Start with stages 1 and 2, preserving the offline VM, then advance through the isolation and browser gates in order. No browser engine, networking or security feature is enabled by this document.
+**Approved sequence.** Start with stages 1 and 2, preserving the offline VM, then advance through the isolation and browser gates in order. No browser engine, networking or security feature is enabled by this document.

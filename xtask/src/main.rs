@@ -23,8 +23,12 @@ fn main() -> Result<()> {
     }
     let timeout = std::time::Duration::from_secs(seconds);
     match task.to_str() {
+        Some("latency") => vm::latency(&qemu, timeout),
         Some("interact") => vm::interact(&qemu, timeout),
-        Some("run") => vm::run(&qemu),
+        Some("run") => vm::run(&qemu, false),
+        Some("private") => vm::run(&qemu, true),
+        Some("traffic")=>vm::traffic(&qemu,timeout),
+        Some("privacy") => vm::privacy(&qemu),
         Some("smoke") => {
             for n in 1..=2 {
                 println!("Cold boot {n}");
@@ -44,6 +48,9 @@ fn main() -> Result<()> {
             }
             vm::check(&qemu, timeout, Some(hold))
         }
-        _ => Err("expected build, run, smoke, capture, interact or soak".into()),
+        _ => Err(
+            "expected build, run, private, privacy, traffic, latency, smoke, capture, interact or soak"
+                .into(),
+        ),
     }
 }

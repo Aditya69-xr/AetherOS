@@ -11,14 +11,21 @@ pub(super) fn uptime(c: &mut Canvas, t: u64) {
     );
 }
 impl Desktop {
-    pub(super) fn paint(&mut self) {
+    pub(super) fn paint(&mut self, damage: Rect) {
         let (w, h) = (self.w, self.h);
         let c = &mut self.canvas;
-        c.data.copy_from_slice(&self.background);
+        c.clip = damage;
+        if damage.w == w && damage.h == h {
+            c.data.copy_from_slice(&self.background)
+        } else {
+            for y in damage.y..damage.y + damage.h {
+                let i = (y * w + damage.x) as usize;
+                let range = i..i + damage.w as usize;
+                c.data[range.clone()].copy_from_slice(&self.background[range]);
+            }
+        }
         c.fill(rect(0, 0, w, TOP), BAR);
         c.fill(rect(0, TOP - 1, w, 1), EDGE);
-        c.fill(rect(0, TOP, DOCK, h - TOP), BAR);
-        c.fill(rect(DOCK - 1, TOP, 1, h - TOP), EDGE);
         if w >= 800 {
             c.mark(21, 14, 1);
             c.text(56, 16, "A E T H E R", BOLD, TEXT);
@@ -33,6 +40,29 @@ impl Desktop {
             } else {
                 c.center(r, s, BOLD, DIM)
             }
+        }
+        if w >= 1040 {
+            if self.privacy {
+                c.round(privacy_button(w), 9, EDGE)
+            }
+            let x = w - 425;
+            c.line(x, 19, x + 9, 15, 2, MINT);
+            c.line(x + 9, 15, x + 18, 19, 2, MINT);
+            c.line(x, 19, x + 2, 29, 2, MINT);
+            c.line(x + 18, 19, x + 16, 29, 2, MINT);
+            c.line(x + 2, 29, x + 9, 35, 2, MINT);
+            c.line(x + 16, 29, x + 9, 35, 2, MINT);
+            c.text(
+                x + 30,
+                15,
+                if self.spaces[0].note.persistent {
+                    "Offline"
+                } else {
+                    "RAM only"
+                },
+                BODY,
+                TEXT,
+            );
         }
         let r = tile_btn(w);
         c.round(rect(r.x + 4, 17, 20, 16), 3, DIM);
@@ -51,44 +81,42 @@ impl Desktop {
         c.dot(w - 95, 25, 4, MINT);
         uptime(c, self.stats.seconds);
 
+        let dy = dock_y(h);
+        let panel = rect(9, dy, 54, 313);
+        c.round(panel, 15, 0x3a4b63);
+        c.round(panel.inset(1), 14, BAR);
         if self.menu {
-            c.round(rect(10, 61, 48, 48), 11, EDGE)
+            c.round(rect(14, dy + 8, 44, 44), 11, EDGE)
         }
         for i in 0..4 {
-            c.round(
-                rect(23 + (i % 2) * 13, 74 + (i / 2) * 13, 9, 9),
-                2,
-                if i == 1 { MINT } else { TEXT },
-            )
+            let x = 25 + (i % 2) * 13;
+            let y = dy + 19 + (i / 2) * 13;
+            c.round(rect(x, y, 9, 9), 2, TEXT);
+            c.round(rect(x + 2, y + 2, 5, 5), 1, BAR);
         }
-        c.fill(rect(15, 118, 38, 1), EDGE);
+        c.fill(rect(19, dy + 61, 34, 1), EDGE);
+        let info = rect(14, dy + 202, 44, 44);
+        if self.memory {
+            c.round(info, 10, EDGE)
+        }
+        for i in 0..3 {
+            c.round(rect(25 + i * 8, dy + 221 - i * 5, 5, 7 + i * 5), 2, MINT)
+        }
+        c.fill(rect(19, dy + 247, 34, 1), EDGE);
         let lengths = self.spaces.each_ref().map(|v| v.note.text.len());
         let s = &mut self.spaces[self.space];
         let active = s.active();
         for a in 0..4 {
-            let r = dock(a);
+            let r = dock(a, h);
             if active == Some(a) {
-                c.round(r, 12, 0x203643)
+                c.round(r, 12, 0x143442)
             }
             if s.order.contains(&a) {
                 let n = if active == Some(a) { 20 } else { 6 };
-                c.round(rect(5, r.y + 24 - n / 2, 3, n), 1, MINT)
+                c.round(rect(10, r.y + 22 - n / 2, 3, n), 1, MINT)
             }
-            icon(c, a, r.x + 10, r.y + 10);
+            icon(c, a, r.x + 8, r.y + 8);
         }
-        if h > 480 {
-            c.dot(34, h - 39, 19, 0x244551);
-            c.center(rect(15, h - 58, 38, 38), "AJ", BOLD, MINT)
-        }
-        let first = DOCK + (w - DOCK) / 20;
-        c.text(
-            first,
-            TOP + 23,
-            &format!("WORKSPACE    /    0{}", self.space + 1),
-            SMALL,
-            MINT,
-        );
-        c.text(first, TOP + 44, SPACES[self.space], LARGE, TEXT);
         if active.is_none() {
             let r = rect((w - 384) / 2 + DOCK / 2, h / 2 - 30, 384, 90);
             c.round(r, 14, BAR);
@@ -108,16 +136,20 @@ impl Desktop {
             }
             let focused = Some(a) == active;
             let r = win.r;
+            let hit = r.inset(-19).intersect(damage);
+            if hit.w == 0 || hit.h == 0 {
+                continue;
+            }
             shell(c, r, a, focused, win.restore.is_some());
-            c.clip = rect(r.x + 2, r.y + TITLEBAR, r.w - 4, r.h - TITLEBAR - 2);
+            c.clip = rect(r.x + 2, r.y + TITLEBAR, r.w - 4, r.h - TITLEBAR - 2).intersect(damage);
             match a {
                 NOTES => note(c, r, &mut s.note, self.space, focused),
-                TERM => terminal(c, r, s, self.space, self.stats, focused),
+                TERM => super::terminal::draw(c, r, &s.terminal, focused),
                 FILES => files(c, r, &lengths),
                 SETTINGS => settings(c, r, self.theme, self.speed, self.status),
                 _ => (),
             }
-            c.reset();
+            c.clip = damage;
             if win.restore.is_none() {
                 for n in [4, 9] {
                     c.line(
@@ -137,6 +169,72 @@ impl Desktop {
         if self.memory {
             budget(c, self.stats)
         }
+        if self.privacy {
+            let panel = rect(w - 420, TOP + 10, 402, 320);
+            c.shadow(panel);
+            c.round(panel, 14, EDGE);
+            c.round(panel.inset(1), 13, BAR);
+            let x = panel.x + 26;
+            let y = panel.y + 19;
+            let disk = self.spaces[0].note.persistent;
+            c.text(x, y, "Session privacy", WINDOW, TEXT);
+            c.text(
+                x,
+                y + 42,
+                if disk {
+                    "Local storage   /   Unencrypted"
+                } else {
+                    "RAM only   /   No persistent notes"
+                },
+                HEAD,
+                if disk { GOLD } else { MINT },
+            );
+            for (i, line) in (if disk {
+                [
+                    "Saved notes and layout survive a restart.",
+                    "Use Run-Private.cmd for a temporary session.",
+                ]
+            } else {
+                [
+                    "Closing QEMU discards these notes.",
+                    "Save keeps a copy only until you close the VM.",
+                ]
+            })
+            .iter()
+            .enumerate()
+            {
+                c.text(x, y + 73 + i as i32 * 21, line, BOLD, DIM);
+            }
+            c.fill(rect(x, y + 132, 350, 1), EDGE);
+            c.text(
+                x,
+                y + 149,
+                "Clear all terminal tabs, command history",
+                BODY,
+                TEXT,
+            );
+            c.text(x, y + 172, "and clipboard. Notes stay open.", BODY, TEXT);
+            let clear = clear_button(w);
+            c.round(clear, 8, if self.cleared { EDGE } else { MINT });
+            c.center(
+                clear,
+                if self.cleared {
+                    "Cleared across all workspaces"
+                } else {
+                    "Clear terminals and clipboard"
+                },
+                BOLD,
+                if self.cleared { MINT } else { BAR },
+            );
+            c.text(
+                x,
+                y + 263,
+                "Ctrl + Shift + K    Clear all       Esc    Close",
+                SMALL,
+                DIM,
+            );
+        }
+        c.reset();
     }
 }
 
@@ -187,14 +285,21 @@ fn icon(c: &mut Canvas, a: usize, x: i32, y: i32) {
 fn shell(c: &mut Canvas, r: Rect, a: usize, active: bool, restore: bool) {
     let (x, y, end) = (r.x, r.y, r.x + r.w);
     c.shadow(r);
-    c.round(r, 13, if active { 0x59877f } else { 0x3d5362 });
-    c.round(r.inset(1), 12, if a == TERM { 0x09131c } else { PANEL });
-    let head = if active { 0x1b333e } else { 0x162732 };
+    c.round(r, 13, if active { 0x65738b } else { 0x3a485e });
+    c.round(r.inset(1), 12, if a == TERM { INK } else { PANEL });
+    let head = if active { 0x111827 } else { 0x101727 };
     c.round(rect(x + 1, y + 1, r.w - 2, 40), 12, head);
     c.fill(rect(x + 1, y + 24, r.w - 2, 20), head);
     c.fill(rect(x + 1, y + 43, r.w - 2, 1), EDGE);
-    c.dot(x + 21, y + 22, 5, [BLUE, MINT, GOLD, DIM][a]);
-    c.text(x + 36, y + 13, APPS[a], BOLD, TEXT);
+    if a == TERM {
+        c.text(x + 17, y + 8, ">_", MONO, TEXT);
+    } else {
+        c.round(rect(x + 18, y + 13, 15, 18), 3, [GOLD, MINT, BLUE, DIM][a]);
+        c.fill(rect(x + 20, y + 15, 11, 14), head);
+        c.fill(rect(x + 23, y + 19, 6, 1), GOLD);
+        c.fill(rect(x + 23, y + 23, 6, 1), GOLD);
+    }
+    c.text(x + 50, y + 8, APPS[a], WINDOW, TEXT);
     c.fill(rect(end - 111, y + 26, 12, 2), DIM);
     let bx = end - 69;
     if restore {
@@ -212,44 +317,84 @@ fn note(c: &mut Canvas, r: Rect, e: &mut Editor, space: usize, active: bool) {
     c.text(
         x,
         y + 60,
-        ["Study notes", "Build log", "Focus notes"][space],
+        ["Study notes", "Build notes", "Focus notes"][space],
         TITLE,
         TEXT,
     );
     let area = r.w - 52;
-    let lines = e.rows(area);
-    let current = e.current(&lines);
-    let count = ((r.h - 155) / 24).max(1) as usize;
-    e.top = e.top.min(current).max((current + 1).saturating_sub(count));
-    if e.text.is_empty() {
-        c.text(x + 4, y + 108, "Start typing here...", BODY, DIM);
-        if r.h >= 355 && r.w >= 420 {
-            c.fill(rect(x, y + 167, area, 1), EDGE);
-            c.text(x, y + 188, "QUICK KEYS", SMALL, MINT);
-            for (i, (key, label)) in [
-                ("Alt + 1 / 2 / 3", "Switch workspace"),
-                ("Alt + T", "Open terminal"),
-                ("F1", "Show apps and shortcuts"),
-            ]
+    let checklist = space == 1 && r.h >= 300 && e.shows_tasks();
+    if checklist {
+        e.top = 0;
+        for (i, default) in ["Review layout", "Tune frame pacing", "Test shortcuts"]
             .iter()
             .enumerate()
-            {
-                let top = y + 219 + 32 * i as i32;
-                c.round(rect(x, top, 107, 25), 6, 0x203b46);
-                c.center(rect(x, top, 107, 25), key, SMALL, TEXT);
-                c.text(x + 122, top + 3, label, BOLD, DIM);
+        {
+            let item = e.text.lines().nth(i);
+            let done = item.is_some_and(|s| s.starts_with("[x] "));
+            let yy = y + 108 + i as i32 * 36;
+            c.round(rect(x, yy + 4, 18, 18), 4, if done { MINT } else { DIM });
+            if done {
+                c.line(x + 4, yy + 13, x + 8, yy + 17, 2, BAR);
+                c.line(x + 8, yy + 17, x + 14, yy + 9, 2, BAR)
+            } else {
+                c.round(rect(x + 2, yy + 6, 14, 14), 2, PANEL)
+            }
+            c.text(
+                x + 33,
+                yy,
+                item.map(|s| &s[4..]).unwrap_or(default),
+                LABEL,
+                if done { DIM } else { TEXT },
+            );
+        }
+        if r.h >= 345 {
+            c.text(
+                x,
+                y + 242,
+                if e.text.is_empty() {
+                    "Click a task or type a new note"
+                } else {
+                    "Ctrl + A to replace the list"
+                },
+                SMALL,
+                DIM,
+            );
+        }
+    } else {
+        let lines = e.rows(area);
+        let current = e.current(&lines);
+        let count = ((r.h - 155) / 24).max(1) as usize;
+        e.top = e.top.min(current).max((current + 1).saturating_sub(count));
+        if e.text.is_empty() {
+            c.text(x + 4, y + 108, "Start typing here...", BODY, DIM);
+            if r.h >= 355 && r.w >= 420 {
+                c.fill(rect(x, y + 167, area, 1), EDGE);
+                c.text(x, y + 188, "QUICK KEYS", SMALL, MINT);
+                for (i, (key, label)) in [
+                    ("Alt + 1 / 2 / 3", "Switch workspace"),
+                    ("Alt + T", "Open terminal"),
+                    ("F1", "Show apps and shortcuts"),
+                ]
+                .iter()
+                .enumerate()
+                {
+                    let top = y + 219 + 32 * i as i32;
+                    c.round(rect(x, top, 107, 25), 6, 0x203b46);
+                    c.center(rect(x, top, 107, 25), key, SMALL, TEXT);
+                    c.text(x + 122, top + 3, label, BOLD, DIM);
+                }
             }
         }
-    }
-    for (i, &(a, z)) in lines.iter().enumerate().skip(e.top).take(count) {
-        let yy = y + 108 + (i - e.top) as i32 * 24;
-        let row = &e.text[a..z];
-        if e.select {
-            c.fill(rect(x, yy, width(BODY, row), 23), 0x235e6a)
-        }
-        c.text(x, yy, row, BODY, TEXT);
-        if i == current && active && !e.select {
-            c.fill(rect(x + width(BODY, &e.text[a..e.pos]), yy, 2, 21), MINT)
+        for (i, &(a, z)) in lines.iter().enumerate().skip(e.top).take(count) {
+            let yy = y + 108 + (i - e.top) as i32 * 24;
+            let row = &e.text[a..z];
+            if e.select {
+                c.fill(rect(x, yy, width(BODY, row), 23), 0x235e6a)
+            }
+            c.text(x, yy, row, BODY, TEXT);
+            if i == current && active && !e.select {
+                c.fill(rect(x + width(BODY, &e.text[a..e.pos]), yy, 2, 21), MINT)
+            }
         }
     }
     c.fill(rect(r.x + 1, b - 45, r.w - 2, 1), EDGE);
@@ -279,90 +424,6 @@ fn note(c: &mut Canvas, r: Rect, e: &mut Editor, space: usize, active: bool) {
     c.center(save, "Save", BOLD, BAR)
 }
 
-fn terminal(c: &mut Canvas, r: Rect, s: &Workspace, space: usize, stats: Stats, active: bool) {
-    let (x, y) = (r.x + 22, r.y + 61);
-    let bottom = r.y + r.h - 53;
-    if s.history.is_empty() {
-        c.mark(x, y + 6, 2);
-        c.text(
-            x + 66,
-            y,
-            &format!("Aether OS {}", env!("CARGO_PKG_VERSION")),
-            HEAD,
-            TEXT,
-        );
-        c.text(x + 66, y + 26, "x86_64   /   QEMU", SMALL, DIM);
-        for (i, (k, v)) in [
-            ("Workspace", String::from(SPACES[space])),
-            ("Display", format!("{} x {}", c.w, c.h)),
-            ("Free frames", format!("{} MiB", stats.free >> 20)),
-        ]
-        .iter()
-        .enumerate()
-        {
-            let line = y + 68 + 24 * i as i32;
-            c.text(x, line, k, BOLD, MINT);
-            c.text(x + 113, line, v, BODY, TEXT);
-        }
-        if r.h > 289 {
-            for (i, col) in [
-                0x566b84, 0xff8998, GOLD, MINT, BLUE, 0xb8a3fc, 0x77dae6, TEXT,
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                c.round(rect(x + i as i32 * 25, y + 155, 22, 15), 3, col)
-            }
-        }
-        if r.h > 338 {
-            c.text(x, bottom - 34, "Type help for commands.", SMALL, DIM);
-        }
-    } else {
-        let mut line = bottom - 33;
-        for value in s.history.iter().rev() {
-            let mut end = value.len();
-            loop {
-                let mut start = end;
-                let mut w = 0;
-                while start > 0 {
-                    let add = advance(BODY, value.as_bytes()[start - 1]);
-                    if w + add > r.w - 44 {
-                        break;
-                    }
-                    w += add;
-                    start -= 1;
-                }
-                if line >= y {
-                    c.text(
-                        x,
-                        line,
-                        &value[start..end],
-                        BODY,
-                        if value.starts_with('>') { MINT } else { TEXT },
-                    );
-                }
-                line -= 23;
-                end = start;
-                if end == 0 || line < y {
-                    break;
-                }
-            }
-            if line < y {
-                break;
-            }
-        }
-    }
-    c.fill(rect(x, bottom - 10, r.w - 44, 1), EDGE);
-    let left = c.text(x, bottom + 4, "aether  >  ", BOLD, MINT);
-    let mut line = s.command.as_str();
-    while width(BODY, line) > r.x + r.w - left - 24 {
-        line = &line[1..]
-    }
-    let end = c.text(left, bottom + 3, line, BODY, TEXT);
-    if active {
-        c.fill(rect(end, bottom + 2, 2, 21), MINT)
-    }
-}
 fn files(c: &mut Canvas, r: Rect, lens: &[usize]) {
     c.text(r.x + 22, r.y + 59, "Session files", TITLE, TEXT);
     for (i, name) in SPACES.iter().enumerate() {

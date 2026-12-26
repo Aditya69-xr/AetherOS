@@ -15,6 +15,11 @@ pub enum Key {
     Menu,
     Alt(u8),
     Ctrl(u8),
+    ShiftCtrl(u8),
+    PgUp,
+    PgDown,
+    WordLeft,
+    WordRight,
     Close,
 }
 #[derive(Default)]
@@ -72,12 +77,17 @@ impl Keyboard {
         Some(match k {
             1 => Esc,
             14 => Back,
+            15 if self.alt => Alt(b'\t'),
             15 => Tab,
             28 => Enter,
             59 | 91 | 92 => Menu,
             62 if self.alt => Close,
             71 => Home,
             72 => Up,
+            73 => PgUp,
+            81 => PgDown,
+            75 if self.ctrl => WordLeft,
+            77 if self.ctrl => WordRight,
             75 => Left,
             77 => Right,
             79 => End,
@@ -97,7 +107,11 @@ impl Keyboard {
                     return Some(Alt(ch));
                 }
                 if self.ctrl {
-                    return Some(Ctrl(ch));
+                    return Some(if self.shift != 0 {
+                        ShiftCtrl(ch)
+                    } else {
+                        Ctrl(ch)
+                    });
                 }
                 if k != 57 && ((self.shift != 0) ^ (self.caps && ch.is_ascii_lowercase())) {
                     Text(shifted[k as usize])
@@ -150,6 +164,29 @@ impl Mouse {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn fuzz_input_streams_with_fixed_seed() {
+        let mut k = Keyboard::default();
+        let mut m = Mouse::default();
+        let mut seed = 0x3753_6e29u32;
+        for _ in 0..262144 {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            let b = (seed >> 24) as u8;
+            let key = k.byte(b);
+            if b >= 128 {
+                assert!(key.is_none())
+            }
+            if let Some(Key::Text(c)) = key {
+                assert!((32..=126).contains(&c))
+            }
+            if let Some(event) = m.byte(b) {
+                assert!((-256..=255).contains(&event.dx));
+                assert!((-255..=256).contains(&event.dy));
+                assert!(event.buttons < 8);
+            }
+            assert!(k.skip <= 5 && k.shift < 4 && m.count < 3);
+        }
+    }
     #[test]
     fn modifiers_and_releases() {
         let mut k = Keyboard::default();

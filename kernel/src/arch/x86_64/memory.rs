@@ -19,7 +19,7 @@ pub fn used() -> usize {
     HEAP.lock().used()
 }
 
-struct Pool(Frames<4096>);
+struct Pool(Frames<8192>);
 // SAFETY: a single pool is constructed once from the bootloader's usable map.
 // Every bit is cleared on allocation, and no mapped frame is returned to it.
 unsafe impl FrameAllocator<Size4KiB> for Pool {
@@ -40,11 +40,12 @@ impl Memory {
 
 /// Called exactly once, with interrupts disabled and exclusive page-table access.
 pub unsafe fn init(map: &[MemoryRegion], offset: u64) -> Result<Memory, &'static str> {
-    let mut pool = Pool(Frames::from_map(map.iter().map(|r| Region {
+    let mut pool = Pool(Frames::empty());
+    pool.0.initialize(map.iter().map(|r| Region {
         start: r.start,
         end: r.end,
         usable: r.kind == MemoryRegionKind::Usable,
-    }))?);
+    }))?;
     let usable = pool.0.remaining() * PAGE as usize;
     if usable < HEAP_BYTES + 16 * PAGE as usize {
         return Err("not enough usable memory");
@@ -90,4 +91,107 @@ pub unsafe fn init(map: &[MemoryRegion], offset: u64) -> Result<Memory, &'static
         pool: alloc::boxed::Box::new(pool),
         usable,
     })
+}
+
+impl Memory {
+    /// Only at boot, while this CPU exclusively owns the page tables.
+    pub unsafe fn map_video(
+        &mut self,
+        offset: u64,
+        old: *mut u8,
+        bytes: usize,
+    ) -> Result<u64, &'static str> {
+        let offset = VirtAddr::new(offset);
+        let root = offset + Cr3::read().0.start_address().as_u64();
+        // SAFETY: same loader direct map used by init, after init returned.
+        let mut table =
+            unsafe { OffsetPageTable::new(&mut *root.as_mut_ptr::<PageTable>(), offset) };
+        let phys = table
+            .translate_addr(VirtAddr::from_ptr(old))
+            .ok_or("no VGA mapping")?;
+        let start = VirtAddr::new(0x4445_0000_0000);
+        if !phys.is_aligned(PAGE)
+            || phys.as_u64() < 0x8000_0000
+            || phys.as_u64() + bytes as u64 > 1 << 32
+            || bytes > 1920 * 1080 * 4
+        {
+            return Err("invalid VGA aperture");
+        }
+        let flags = Flags::PRESENT | Flags::WRITABLE | Flags::NO_EXECUTE;
+        for i in 0..(bytes as u64).div_ceil(PAGE) {
+            let page: Page<Size4KiB> = Page::containing_address(start + i * PAGE);
+            let frame = PhysFrame::containing_address(phys + i * PAGE);
+            // SAFETY: exclusive VGA memory outside our frame pool. Use
+            // identical cache flags to the now-unused loader mapping.
+            unsafe { table.map_to(page, frame, flags, &mut *self.pool) }
+                .map_err(|_| "VGA page mapping")?
+                .flush();
+        }
+        Ok(start.as_u64())
+    }
+}
+pub(super) const KERNEL_TEST: u64 = BASE;
+pub(super) struct Fixture {
+    pub root: PhysFrame,
+    pub ip: u64,
+    pub stack: u64,
+    pub counter: *const u8,
+}
+
+impl Memory {
+    // Fixed boot probes only. Keep the private tables and pages reserved until reboot.
+    pub(super) fn fixture(&mut self, offset: u64, slot: u64) -> Result<Fixture, &'static str> {
+        let direct = |f: PhysFrame| VirtAddr::new(offset) + f.start_address().as_u64();
+        let mut fresh = || self.pool.allocate_frame().ok_or("fixture allocation");
+        let root = fresh()?;
+        let code = fresh()?;
+        let data = fresh()?;
+        // mov al,[rdi] / inc byte [rsp-8] / int 80h / ud2
+        let program: [u8; 10] = [0x8a, 0x07, 0xfe, 0x44, 0x24, 0xf8, 0xcd, 0x80, 0x0f, 0x0b];
+        // SAFETY: fresh exclusive frames via loader direct map. Single CPU,
+        // interrupts disabled, no mutable reference to the current root.
+        let entries = unsafe {
+            let dst = direct(root).as_mut_ptr::<PageTable>();
+            core::ptr::copy_nonoverlapping(direct(Cr3::read().0).as_ptr::<PageTable>(), dst, 1);
+            let buf = direct(code).as_mut_ptr::<u8>();
+            buf.write_bytes(0xcc, PAGE as usize);
+            core::ptr::copy_nonoverlapping(program.as_ptr(), buf, program.len());
+            direct(data)
+                .as_mut_ptr::<u8>()
+                .write_bytes(0, PAGE as usize);
+            &mut *dst
+        };
+        if !entries[64usize].is_unused() {
+            return Err("probe overlaps loader");
+        }
+        for entry in entries.iter_mut().filter(|e| !e.is_unused()) {
+            entry.set_flags(entry.flags() & !Flags::USER_ACCESSIBLE);
+        }
+        // SAFETY: only populate a previously empty subtree in this private root.
+        let mut table = unsafe { OffsetPageTable::new(entries, VirtAddr::new(offset)) };
+        let ip = (64u64 << 39) + slot * 0x10000;
+        let stack = ip + 3 * PAGE;
+        let user = Flags::PRESENT | Flags::USER_ACCESSIBLE;
+        for (addr, frame, flags) in [
+            (ip, code, user),
+            (
+                stack - PAGE,
+                data,
+                user | Flags::WRITABLE | Flags::NO_EXECUTE,
+            ),
+        ] {
+            let page = Page::<Size4KiB>::containing_address(VirtAddr::new(addr));
+            // SAFETY: inactive address space, freshly initialized frames,
+            // guard page between code and stack remains absent.
+            unsafe { table.map_to(page, frame, flags, &mut *self.pool) }
+                .map_err(|_| "fixture mapping")?
+                .ignore();
+        }
+        Ok(Fixture {
+            root,
+            ip,
+            stack,
+            counter: (direct(data) + PAGE - 8u64).as_ptr(),
+        })
+    }
 }

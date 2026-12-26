@@ -112,14 +112,19 @@ fn interrupt(frame: InterruptStackFrame, vector: u8, code: Option<u64>) {
 extern "x86-interrupt" fn double_fault(_: InterruptStackFrame, _: u64) -> ! {
     crate::fail("double fault")
 }
-fn tables() {
+fn tables() -> (u16, u16) {
     let stack = Box::leak(alloc::vec![0u128;2048].into_boxed_slice());
     let mut tss = TaskStateSegment::new();
     tss.interrupt_stack_table[0] =
         VirtAddr::from_ptr(stack.as_ptr()) + core::mem::size_of_val(stack) as u64;
+    let entry_stack = Box::leak(alloc::vec![0u128;2048].into_boxed_slice());
+    tss.privilege_stack_table[0] =
+        VirtAddr::from_ptr(entry_stack.as_ptr()) + core::mem::size_of_val(entry_stack) as u64;
     let gdt = Box::leak(Box::new(GlobalDescriptorTable::new()));
     let code = gdt.append(Descriptor::kernel_code_segment());
     let data = gdt.append(Descriptor::kernel_data_segment());
+    let user_code = gdt.append(Descriptor::user_code_segment());
+    let user_data = gdt.append(Descriptor::user_data_segment());
     let task = gdt.append(Descriptor::tss_segment(Box::leak(Box::new(tss))));
     gdt.load();
     // SAFETY: selectors refer to permanently allocated ring-0 descriptors.
@@ -138,7 +143,9 @@ fn tables() {
             .set_handler_fn(double_fault)
             .set_stack_index(0);
     }
+    super::isolation::install(idt);
     idt.load();
+    (user_code.0, user_data.0)
 }
 
 fn send(port: u16, data: u8) -> Result<(), &'static str> {
@@ -194,8 +201,9 @@ fn ps2() -> Result<(), &'static str> {
     send(0x60, mode | 3)
 }
 
-pub fn init() -> Result<(), &'static str> {
-    tables();
+pub fn init(memory: &mut super::memory::Memory, offset: u64) -> Result<(), &'static str> {
+    let selectors = tables();
+    super::isolation::check(memory, offset, selectors)?;
     interrupts::int3();
     if BREAKPOINTS.load(Relaxed) != 1 {
         return Err("breakpoint test");

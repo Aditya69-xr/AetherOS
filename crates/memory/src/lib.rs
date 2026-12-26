@@ -34,18 +34,33 @@ pub struct Frames<const WORDS: usize> {
 }
 impl<const N: usize> Frames<N> {
     pub fn from_map(regions: impl Iterator<Item = Region> + Clone) -> Result<Self, &'static str> {
-        let mut pool = Self {
+        let mut pool = Self::empty();
+        pool.initialize(regions)?;
+        Ok(pool)
+    }
+    pub const fn empty() -> Self {
+        Self {
             allowed: [0; N],
             free: [0; N],
             hint: 0,
-        };
+        }
+    }
+    /// Populate the empty boot pool in place. Never reissue frames from a live pool.
+    pub fn initialize(
+        &mut self,
+        regions: impl Iterator<Item = Region> + Clone,
+    ) -> Result<(), &'static str> {
+        if self.allowed.iter().any(|word| *word != 0) {
+            return Err("frame pool already populated");
+        }
+        if regions.clone().any(|r| r.start > r.end) {
+            return Err("inverted memory range");
+        }
+        let pool = self;
         // First include complete usable frames. Then veto every frame touched by
         // a reserved range, regardless of map ordering or overlapping entries.
         for usable in [true, false] {
             for r in regions.clone().filter(|r| r.usable == usable) {
-                if r.start > r.end {
-                    return Err("inverted memory range");
-                }
                 if r.start == r.end {
                     continue;
                 }
@@ -68,8 +83,9 @@ impl<const N: usize> Frames<N> {
         if N > 0 {
             pool.allowed[0] &= !1;
         }
-        pool.free = pool.allowed;
-        Ok(pool)
+        pool.free.copy_from_slice(&pool.allowed);
+        pool.hint = 0;
+        Ok(())
     }
     pub fn remaining(&self) -> usize {
         self.free.iter().map(|w| w.count_ones() as usize).sum()
@@ -138,6 +154,19 @@ mod tests {
         assert_eq!(p.take(), None);
     }
     #[test]
+    fn initialization_is_atomic_and_cannot_reissue_live_pages() {
+        let mut p = Frames::<1>::empty();
+        let ram = region(PAGE, 2 * PAGE, true);
+        assert!(p
+            .initialize([ram, region(3, 2, false)].into_iter())
+            .is_err());
+        assert_eq!(p.take(), None);
+        p.initialize([ram].into_iter()).unwrap();
+        assert_eq!(p.take().unwrap().address(), PAGE);
+        assert!(p.initialize([ram].into_iter()).is_err());
+        assert_eq!(p.take(), None);
+    }
+    #[test]
     fn malformed_and_empty_ranges() {
         assert!(Frames::<2>::from_map([region(9, 8, true)].into_iter()).is_err());
         let mut p = Frames::<1>::from_map(
@@ -146,4 +175,33 @@ mod tests {
         .unwrap();
         assert_eq!(p.take(), None);
     }
+}
+
+#[test]
+fn frames_above_one_gib_respect_reserved_holes() {
+    let base = 1u64 << 30;
+    let mut p = Frames::<8192>::from_map(
+        [
+            Region {
+                start: base,
+                end: base + 3 * PAGE,
+                usable: true,
+            },
+            Region {
+                start: base + PAGE,
+                end: base + PAGE + 1,
+                usable: false,
+            },
+            Region {
+                start: 2 * base,
+                end: u64::MAX,
+                usable: true,
+            },
+        ]
+        .into_iter(),
+    )
+    .unwrap();
+    assert_eq!(p.take().unwrap().address(), base);
+    assert_eq!(p.take().unwrap().address(), base + 2 * PAGE);
+    assert_eq!(p.take(), None);
 }

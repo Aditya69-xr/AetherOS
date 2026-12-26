@@ -175,6 +175,49 @@ mod tests {
         }
     }
     #[test]
+    fn mutate_record_fields_and_all_payload_octets() {
+        let (mut book, _) = Notebook::mount(Mock::new()).unwrap();
+        book.save(0, "fallback").unwrap();
+        book.save(0, "x").unwrap();
+        let pos = sector(0, 0) as usize;
+        for bit in 0..28 * 8 {
+            let mut disk = book.disk.clone();
+            disk.data[pos][bit / 8] ^= 1 << (bit % 8);
+            assert_eq!(
+                Notebook::mount(disk).unwrap().1[0].as_deref(),
+                Some("fallback")
+            );
+        }
+        // Generate internally consistent checksums so malformed bytes reach
+        // the actual UTF-8 and text policy checks.
+        for byte in 0..=255u8 {
+            let mut disk = book.disk.clone();
+            disk.data[pos + 1][0] = byte;
+            let h = &mut disk.data[pos];
+            h[20..24].copy_from_slice(&checksum(&[byte]).to_le_bytes());
+            let crc = checksum(&h[..24]);
+            h[24..28].copy_from_slice(&crc.to_le_bytes());
+            let notes = Notebook::mount(disk).unwrap().1;
+            let expected = if byte == 10 || (32..=126).contains(&byte) {
+                String::from(byte as char)
+            } else {
+                String::from("fallback")
+            };
+            assert_eq!(notes[0].as_ref(), Some(&expected));
+        }
+        for len in [8193, 65535, u32::MAX] {
+            let mut disk = book.disk.clone();
+            let h = &mut disk.data[pos];
+            h[16..20].copy_from_slice(&len.to_le_bytes());
+            let crc = checksum(&h[..24]);
+            h[24..28].copy_from_slice(&crc.to_le_bytes());
+            assert_eq!(
+                Notebook::mount(disk).unwrap().1[0].as_deref(),
+                Some("fallback")
+            );
+        }
+    }
+    #[test]
     fn interrupted_multisector_writes_preserve_last_good_note() {
         let (mut j, _) = Notebook::mount(Mock::new()).unwrap();
         j.save(0, "first").unwrap();

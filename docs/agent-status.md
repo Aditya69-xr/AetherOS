@@ -1,15 +1,7 @@
-# Aether desktop handoff
+# Aether desktop handoff · 26 December 2026
 
-The 25 December 2026 continuation extends the earlier M1 handoff through M2 and M3, with a working desktop requested ahead of the full user-space architecture. The active project is `D:\AetherOS`. The old path `C:\workspace\AetherOS` is a Windows junction to that location. Git commit `4c7ca57` preserves the first-boot build. The original Antigravity documents and launcher remain for reference.
+The active checkout is D:\AetherOS. C:\workspace\AetherOS is a junction to it. Use [the launch guide](../README.md), [release evidence](release-04.md) and [approved plan](Gxsink-plan.md). Keep data/ out of archives, fixtures and source control. The old HTML, [concept art](Aether-Build-concept.png) and 0.3 evidence are historical.
 
-## Current state
+M2 and M3 are running. Version 0.4 adds the developer desktop, RAM-only launcher and first M4 protection check. Only the fixed instruction sequence in the boot check runs at ring 3. The desktop still runs in ring 0. Do not feed the probe external instructions.
 
-Use [the controls and setup guide](../README.md). The guest has a guarded heap, exception and IRQ handling, timer, keyboard, mouse, software rendering, three workspaces and a separate virtual disk for notes and layout. These are selected M6–M8 features. The apps share kernel privilege and use a built-in event loop. There is no general filesystem or process isolation.
-
-## Design review
-
-See [the Gxsink and Aether plan](Gxsink-plan.md) for the 1–2 GiB memory goal, crisp display modes, developer terminal, browser feasibility, threat model and security tests. The user requested a plan and approval before code. At this handoff, no post-0.3.0 implementation is approved. Once approved, focus on frame accounting and display latency first, then terminal usability and the kernel isolation work. The [concept](Aether-Build-concept.png) and [generation brief](Aether-Build-prompt.md) illustrate future work.
-
-## Next kernel work
-
-M4 still needs a scheduler, isolated address spaces, an ELF loader, ring 3 transitions and a minimal syscall interface. First exercise context switches and exception containment with test tasks in a disposable VM. Keep the current desktop working as a reference while introducing user-mode clients. Before changing the disk format, test a migration on a copy. Keep `data/` out of test fixtures and archives. See [boot evidence](boot.md) and [regression tests](testing.md).
+Continue M4 with saved and sanitized CPU contexts, process lifetime management, bounded scheduling, validated syscall arguments, fault teardown and an executable loader. Exercise independently failing processes before moving UI clients out of the kernel. Keep networking disabled. The test-only traffic command uses an isolated hub. Gxsink still needs the OS capabilities and release gates in the plan. Preserve the current disk format until migration tests on copies pass.

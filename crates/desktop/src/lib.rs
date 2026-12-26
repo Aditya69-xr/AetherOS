@@ -5,6 +5,8 @@ mod editor;
 pub mod input;
 mod paint;
 mod session;
+mod terminal;
+use terminal::Terminal;
 mod view;
 use alloc::{format, string::String, vec::Vec};
 use editor::Editor;
@@ -40,9 +42,7 @@ struct Workspace {
     win: [Window; 4],
     order: Vec<usize>,
     note: Editor,
-    command: String,
-    history: Vec<String>,
-    last: String,
+    terminal: Terminal,
 }
 impl Workspace {
     fn new(w: i32, h: i32, id: usize) -> Self {
@@ -51,9 +51,7 @@ impl Workspace {
             win: [Window::default(); 4],
             order: Vec::new(),
             note: Editor::default(),
-            command: String::new(),
-            history: Vec::new(),
-            last: String::new(),
+            terminal: Terminal::new(id == 1 && w >= 1080 && h >= 650),
         };
         let note_w = ((w - DOCK) * 49 / 100).max(400);
         let note_h = ((h - TOP) * 66 / 100).max(290);
@@ -75,7 +73,23 @@ impl Workspace {
                 s.order.push(NOTES)
             }
             1 => {
-                s.win[TERM].r = fit(rect(w / 6, h / 5, w * 2 / 3, h * 2 / 3), w, h);
+                if w >= 1080 {
+                    let left = w * 65 / 1000;
+                    let right = w * 698 / 1000;
+                    s.win[TERM].r = fit(
+                        rect(left, h * 16 / 100, right - left - w / 26, h * 68 / 100),
+                        w,
+                        h,
+                    );
+                    s.win[NOTES].r = fit(
+                        rect(right, h * 24 / 100, w - right - w / 30, h * 50 / 100),
+                        w,
+                        h,
+                    );
+                    s.order.push(NOTES);
+                } else {
+                    s.win[TERM].r = fit(rect(DOCK + 12, h / 6, w - DOCK - 24, h * 2 / 3), w, h);
+                }
                 s.order.push(TERM)
             }
             _ => {
@@ -97,12 +111,6 @@ impl Workspace {
         self.order.push(app);
         self.win[app].hidden = false;
     }
-    fn print(&mut self, s: String) {
-        if self.history.len() == 64 {
-            self.history.remove(0);
-        }
-        self.history.push(s);
-    }
 }
 fn fit(mut r: Rect, w: i32, h: i32) -> Rect {
     r.w = r.w.clamp(324, w - DOCK - 12);
@@ -123,6 +131,7 @@ struct Drag {
 pub enum Damage {
     None,
     Clock,
+    Region(Rect),
     Full,
 }
 pub struct Desktop {
@@ -136,6 +145,8 @@ pub struct Desktop {
     y: i32,
     buttons: u8,
     drag: Option<Drag>,
+    privacy: bool,
+    cleared: bool,
     menu: bool,
     memory: bool,
     theme: usize,
@@ -143,6 +154,7 @@ pub struct Desktop {
     clipboard: String,
     stats: Stats,
     dirty: bool,
+    area: Option<Rect>,
     pending_layout: Option<String>,
     status: &'static str,
 }
@@ -157,11 +169,13 @@ impl Desktop {
             w,
             h,
             spaces: core::array::from_fn(|i| Workspace::new(w, h, i)),
-            space: 0,
+            space: usize::from(w >= 1080),
             x: w / 2,
             y: h / 2,
             buttons: 0,
             drag: None,
+            privacy: false,
+            cleared: false,
             menu: false,
             memory: false,
             theme: 0,
@@ -169,6 +183,7 @@ impl Desktop {
             clipboard: String::new(),
             stats,
             dirty: true,
+            area: None,
             pending_layout: None,
             status: "",
         }
@@ -205,16 +220,33 @@ impl Desktop {
     pub fn pixels(&self) -> &[u32] {
         &self.canvas.data
     }
+    pub fn app_bounds(&self, app: usize) -> (i32, i32, i32, i32) {
+        let r = self.spaces[self.space].win[app].r;
+        (r.x, r.y, r.w, r.h)
+    }
     pub fn pointer(&self) -> (usize, usize) {
         (self.x as usize, self.y as usize)
+    }
+    fn refresh(&mut self, r: Rect) {
+        let r = r.intersect(rect(0, 0, self.w, self.h));
+        if r.w > 0 && r.h > 0 {
+            self.area = Some(self.area.map_or(r, |a| a.union(r)))
+        }
     }
     pub fn redraw(&mut self, stats: Stats) -> Damage {
         let clock = self.stats.seconds != stats.seconds;
         self.stats = stats;
         if self.dirty || (self.memory && clock) {
-            self.paint();
+            self.area = None;
+            self.paint(rect(0, 0, self.w, self.h));
             self.dirty = false;
             Damage::Full
+        } else if let Some(r) = self.area.take() {
+            self.paint(r);
+            if clock {
+                view::uptime(&mut self.canvas, stats.seconds)
+            }
+            Damage::Region(r)
         } else if clock {
             view::uptime(&mut self.canvas, stats.seconds);
             Damage::Clock
@@ -282,9 +314,70 @@ impl Desktop {
             );
         }
     }
+    fn toggle_privacy(&mut self) {
+        self.privacy = !self.privacy;
+        self.cleared = false;
+        self.drag = None;
+        self.memory = false;
+        self.menu = false;
+        self.dirty = true;
+    }
+    fn clear_sessions(&mut self) {
+        for ws in &mut self.spaces {
+            ws.terminal = Terminal::new(false)
+        }
+        self.clipboard.clear();
+        self.clipboard.shrink_to_fit();
+        self.cleared = true;
+        self.dirty = true;
+    }
     pub fn key(&mut self, k: Key) {
         use Key::*;
-        self.dirty = true;
+        if k == Alt(b'p') {
+            self.toggle_privacy();
+            return;
+        }
+        if self.privacy {
+            match k {
+                Esc => self.toggle_privacy(),
+                ShiftCtrl(b'k') => self.clear_sessions(),
+                _ => (),
+            }
+            return;
+        }
+        let active = self.spaces[self.space].active();
+        let local = !self.menu
+            && !self.memory
+            && !matches!(k, Alt(_) | Close | Menu | Tab | Enter)
+            && matches!(active, Some(NOTES | TERM));
+        if local {
+            let s = &self.spaces[self.space];
+            let r = s.win[active.unwrap()].r;
+            let n = &s.note;
+            let damaged = if active == Some(TERM) {
+                s.terminal.prompt_damage(k)
+            } else if let Text(ch) = k {
+                // When appending within a single, already unsaved line no
+                // content below it changes. Wraps and status changes fall back.
+                let fits = !n.text.is_empty()
+                    && n.text.len() < 8191
+                    && !n.select
+                    && n.top == 0
+                    && n.pos == n.text.len()
+                    && n.saved.is_none()
+                    && !n.text.contains('\n')
+                    && width(BODY, &n.text) + advance(BODY, ch) < r.w - 52;
+                fits.then_some(rect(r.x + 20, r.y + 103, r.w - 40, 34))
+            } else {
+                None
+            };
+            self.refresh(damaged.unwrap_or(rect(r.x, r.y + TITLEBAR, r.w, r.h - TITLEBAR)));
+            if active == Some(NOTES) && self.spaces[self.space].order.contains(&FILES) {
+                self.refresh(self.spaces[self.space].win[FILES].r)
+            }
+        } else {
+            self.dirty = true
+        }
         self.drag = None;
         match k {
             Alt(n @ b'1'..=b'3') => self.workspace((n - b'1') as usize),
@@ -313,7 +406,9 @@ impl Desktop {
             _ if self.memory => (),
             _ => {
                 let s = &mut self.spaces[self.space];
-                if k == Tab {
+                if k == Alt(b'\t')
+                    || k == Tab && !(s.active() == Some(TERM) && !s.terminal.pane().line.is_empty())
+                {
                     if let Some(a) = s.order.iter().copied().find(|&a| !s.win[a].hidden) {
                         s.open(a)
                     }
@@ -321,6 +416,11 @@ impl Desktop {
                 }
                 let Some(a) = s.active() else { return };
                 if matches!(k, Close | Alt(b'w')) {
+                    if a == TERM {
+                        s.terminal = Terminal::new(false);
+                        self.clipboard.clear();
+                        self.clipboard.shrink_to_fit()
+                    }
                     s.order.retain(|&v| v != a);
                     return;
                 }
@@ -334,18 +434,13 @@ impl Desktop {
                 }
                 match a {
                     NOTES => s.note.key(k, s.win[a].r.w - 52, &mut self.clipboard),
-                    TERM => match k {
-                        Enter => self.command(),
-                        Back => {
-                            s.command.pop();
+                    TERM => {
+                        if k == Enter {
+                            self.command()
+                        } else {
+                            s.terminal.change(k, &mut self.clipboard)
                         }
-                        Up => s.command.clone_from(&s.last),
-                        Down | Esc => s.command.clear(),
-                        Text(c) if c.is_ascii() && s.command.len() < 80 => {
-                            s.command.push(c as char)
-                        }
-                        _ => (),
-                    },
+                    }
                     FILES => {
                         if let Text(n @ b'1'..=b'3') = k {
                             self.workspace((n - b'1') as usize);
@@ -369,47 +464,6 @@ impl Desktop {
             wallpaper(self.w, self.h, t, &mut self.background)
         }
     }
-    fn command(&mut self) {
-        let s = &mut self.spaces[self.space];
-        let cmd = core::mem::take(&mut s.command);
-        let line = cmd.trim();
-        if line.is_empty() {
-            return;
-        }
-        s.last = cmd.clone();
-        s.print(format!("> {line}"));
-        match line {
-            "help" => {
-                s.print("fetch  mem  uptime  echo  clear".into());
-                s.print("notes  files  settings  study  build  focus".into())
-            }
-            "fetch" => {
-                s.print(format!("Aether OS {}   x86_64", env!("CARGO_PKG_VERSION")));
-                s.print(format!(
-                    "{} x {}   /   {}",
-                    self.w, self.h, SPACES[self.space]
-                ))
-            }
-            "mem" => s.print(format!(
-                "Free {} MiB   Heap {} KiB used",
-                self.stats.free >> 20,
-                self.stats.used >> 10
-            )),
-            "uptime" => s.print(format!("{} seconds", self.stats.seconds)),
-            "clear" => {
-                s.history.clear();
-                s.print(String::new())
-            }
-            "notes" => self.open(NOTES),
-            "files" => self.open(FILES),
-            "settings" => self.open(SETTINGS),
-            "study" => self.workspace(0),
-            "build" => self.workspace(1),
-            "focus" => self.workspace(2),
-            _ if line.starts_with("echo ") => s.print(line[5..].into()),
-            _ => s.print("Unknown command. Type help.".into()),
-        }
-    }
     pub fn cancel_input(&mut self) {
         self.drag = None;
         self.buttons = 0;
@@ -421,6 +475,14 @@ impl Desktop {
         self.buttons = m.buttons;
         if m.buttons & 1 == 0 {
             self.drag = None
+        }
+        if self.privacy && press != 0 {
+            if press & 1 != 0 && clear_button(self.w).contains(self.x, self.y) {
+                self.clear_sessions()
+            } else {
+                self.toggle_privacy()
+            }
+            return;
         }
         if press & 2 != 0 {
             self.menu = !self.menu;
@@ -434,6 +496,7 @@ impl Desktop {
         if let Some(d) = self.drag {
             let win = &mut self.spaces[self.space].win[d.app];
             let r = &mut win.r;
+            let old = *r;
             if d.resize {
                 r.w = (self.x - d.dx).clamp(324, self.w - r.x - 6);
                 r.h = (self.y - d.dy).clamp(270, self.h - r.y - 6);
@@ -442,12 +505,17 @@ impl Desktop {
                 r.y = self.y - d.dy
             }
             *r = fit(*r, self.w, self.h);
-            self.dirty = true;
+            let changed = old.union(*r).inset(-19);
+            self.refresh(changed);
         }
     }
     fn click(&mut self) {
         let (x, y) = (self.x, self.y);
         if y < TOP {
+            if self.w >= 1040 && privacy_button(self.w).contains(x, y) {
+                self.toggle_privacy();
+                return;
+            }
             self.menu = false;
             for i in 0..3 {
                 if tab(self.w, i).contains(x, y) {
@@ -466,14 +534,20 @@ impl Desktop {
             return;
         }
         if x < DOCK {
+            if (dock_y(self.h) + 201..dock_y(self.h) + 246).contains(&y) {
+                self.memory = !self.memory;
+                self.menu = false;
+                return;
+            }
             self.memory = false;
-            if y < 115 {
+            let dy = dock_y(self.h);
+            if (dy..dy + 62).contains(&y) {
                 self.menu = !self.menu;
                 return;
             }
             self.menu = false;
             for a in 0..4 {
-                if dock(a).contains(x, y) {
+                if dock(a, self.h).contains(x, y) {
                     let s = &mut self.spaces[self.space];
                     if s.active() == Some(a) {
                         s.win[a].hidden = true
@@ -513,6 +587,11 @@ impl Desktop {
         let (dx, dy) = (x - r.x, y - r.y);
         if dy < TITLEBAR {
             if dx >= r.w - 42 {
+                if a == TERM {
+                    s.terminal = Terminal::new(false);
+                    self.clipboard.clear();
+                    self.clipboard.shrink_to_fit()
+                }
                 s.order.retain(|&v| v != a)
             } else if dx >= r.w - 84 {
                 self.maximize(a)
@@ -538,6 +617,7 @@ impl Desktop {
             return;
         }
         match a {
+            TERM => s.terminal.click(r, x, y),
             NOTES => {
                 if dy >= r.h - 44 {
                     if dx >= r.w - 104 {
@@ -545,6 +625,14 @@ impl Desktop {
                     } else if dx >= r.w - 200 {
                         s.note.revert()
                     }
+                } else if self.space == 1
+                    && (22..55).contains(&dx)
+                    && (106..214).contains(&dy)
+                    && s.note.shows_tasks()
+                    && s.note.top == 0
+                    && r.h >= 300
+                {
+                    s.note.checklist(((dy - 106) / 36) as usize)
                 } else if dy >= 106 {
                     s.note.click(r.w - 52, dx - 26, ((dy - 106) / 24) as usize)
                 }
@@ -588,11 +676,20 @@ fn tab(w: i32, i: usize) -> Rect {
 fn tile_btn(w: i32) -> Rect {
     rect(w - 306, 8, 74, 34)
 }
+fn privacy_button(w: i32) -> Rect {
+    rect(w - 435, 7, 120, 36)
+}
+fn clear_button(w: i32) -> Rect {
+    rect(w - 394, TOP + 237, 350, 38)
+}
 fn memory_btn(w: i32) -> Rect {
     rect(w - 226, 8, 104, 34)
 }
-fn dock(a: usize) -> Rect {
-    rect(10, 132 + a as i32 * 59, 48, 48)
+fn dock_y(h: i32) -> i32 {
+    TOP + (h - TOP - 313) / 2
+}
+fn dock(a: usize, h: i32) -> Rect {
+    rect(14, dock_y(h) + [112, 67, 157, 255][a], 44, 44)
 }
 fn menu_item(a: usize) -> Rect {
     rect(94, 127 + a as i32 * 48, 252, 45)
