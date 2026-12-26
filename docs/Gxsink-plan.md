@@ -1,7 +1,7 @@
 # Aether OS and Gxsink
 ## Desktop and browser design for review
 
-**25 December 2026 · Aether 0.3.0 · baseline 83be6dc · implementation approved · see [0.4 status](release-04.md)**
+**25 December 2026 · Aether 0.3.0 · baseline 83be6dc · implementation approved · see [0.5 status](release-05.md)**
 
 **Recommendation.** Ship the display, memory and terminal improvements as the first usable increment. Keep Aether offline while adding isolated user processes. Evaluate WPE WebKit first for a native browser, with Chromium as the security comparison. Neither is approved for an Aether release yet. Use **Gxsink** as the working name.
 

@@ -201,9 +201,8 @@ fn ps2() -> Result<(), &'static str> {
     send(0x60, mode | 3)
 }
 
-pub fn init(memory: &mut super::memory::Memory, offset: u64) -> Result<(), &'static str> {
+pub fn init(memory: &mut super::memory::Memory, offset: u64) -> Result<(u16, u16), &'static str> {
     let selectors = tables();
-    super::isolation::check(memory, offset, selectors)?;
     interrupts::int3();
     if BREAKPOINTS.load(Relaxed) != 1 {
         return Err("breakpoint test");
@@ -228,11 +227,13 @@ pub fn init(memory: &mut super::memory::Memory, offset: u64) -> Result<(), &'sta
     output(0x43, 0x36);
     output(0x40, divisor as u8);
     output(0x40, (divisor >> 8) as u8);
+    output(0x21, 0xfe); // PIT only during the isolated process check
+    super::isolation::check(memory, offset, selectors)?;
     output(0xa1, 0xef); // IRQ12
     output(0x21, 0xf8); // PIT, keyboard, cascade
     interrupts::enable();
     while ticks() < 3 {
         sleep()
     }
-    Ok(())
+    Ok(selectors)
 }

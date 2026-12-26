@@ -2,8 +2,10 @@
 #![forbid(unsafe_code)]
 extern crate alloc;
 mod editor;
+mod gxsink;
 pub mod input;
 mod paint;
+mod ramfs;
 mod session;
 mod terminal;
 use terminal::Terminal;
@@ -145,6 +147,9 @@ pub struct Desktop {
     y: i32,
     buttons: u8,
     drag: Option<Drag>,
+    browser: Option<gxsink::Browser>,
+    scratch: ramfs::Files,
+    reset_armed: bool,
     privacy: bool,
     cleared: bool,
     menu: bool,
@@ -174,6 +179,9 @@ impl Desktop {
             y: h / 2,
             buttons: 0,
             drag: None,
+            browser: None,
+            scratch: Default::default(),
+            reset_armed: false,
             privacy: false,
             cleared: false,
             menu: false,
@@ -314,7 +322,16 @@ impl Desktop {
             );
         }
     }
+    fn browse(&mut self) {
+        self.browser = Some(gxsink::Browser::default());
+        self.menu = false;
+        self.memory = false;
+        self.drag = None;
+        self.dirty = true
+    }
     fn toggle_privacy(&mut self) {
+        self.browser = None;
+        self.reset_armed = false;
         self.privacy = !self.privacy;
         self.cleared = false;
         self.drag = None;
@@ -332,12 +349,32 @@ impl Desktop {
         self.dirty = true;
     }
     pub fn key(&mut self, k: Key) {
+        self.key_with_router(k, gxsink::local)
+    }
+    pub fn key_with_router(&mut self, k: Key, route: impl FnOnce(&str) -> Option<usize>) {
         use Key::*;
         if k == Alt(b'p') {
             self.toggle_privacy();
             return;
         }
         if self.privacy {
+            if k == ShiftCtrl(b'x') && !self.spaces[0].note.persistent {
+                self.reset_armed = true;
+                self.dirty = true;
+                return;
+            }
+            if self.reset_armed && k == Enter && !self.spaces[0].note.persistent {
+                self.clear_sessions();
+                self.scratch = Default::default();
+                self.spaces = core::array::from_fn(|i| Workspace::new(self.w, self.h, i));
+                self.space = usize::from(self.w >= 1080);
+                self.status = "";
+                self.pending_layout = None;
+                self.toggle_privacy();
+                return;
+            }
+            self.reset_armed = false;
+            self.dirty = true;
             match k {
                 Esc => self.toggle_privacy(),
                 ShiftCtrl(b'k') => self.clear_sessions(),
@@ -345,10 +382,30 @@ impl Desktop {
             }
             return;
         }
+        if let Some(browser) = self.browser.as_mut() {
+            let damage = browser.damage(self.w, self.h, k);
+            if !browser.key_with_router(k, route) {
+                self.browser = None
+            }
+            self.refresh(damage);
+            return;
+        }
+        if k == Alt(b'g') || (self.menu && k == Text(b'5')) {
+            self.browse();
+            return;
+        }
         let active = self.spaces[self.space].active();
+        let prompt = &self.spaces[self.space].terminal.pane().line;
+        let terminal_only = active == Some(TERM)
+            && ((k == Tab && !prompt.is_empty())
+                || (k == Enter
+                    && !matches!(
+                        prompt.trim(),
+                        "notes" | "files" | "settings" | "study" | "build" | "focus" | "gxsink"
+                    )));
         let local = !self.menu
             && !self.memory
-            && !matches!(k, Alt(_) | Close | Menu | Tab | Enter)
+            && (terminal_only || !matches!(k, Alt(_) | Close | Menu | Tab | Enter))
             && matches!(active, Some(NOTES | TERM));
         if local {
             let s = &self.spaces[self.space];
@@ -476,7 +533,18 @@ impl Desktop {
         if m.buttons & 1 == 0 {
             self.drag = None
         }
+        if let Some(browser) = self.browser.as_mut() {
+            if press & 1 != 0 {
+                if !browser.click(self.w, self.h, self.x, self.y) {
+                    self.browser = None
+                }
+                self.dirty = true;
+            }
+            return;
+        }
         if self.privacy && press != 0 {
+            self.reset_armed = false;
+            self.dirty = true;
             if press & 1 != 0 && clear_button(self.w).contains(self.x, self.y) {
                 self.clear_sessions()
             } else {
@@ -511,6 +579,12 @@ impl Desktop {
     }
     fn click(&mut self) {
         let (x, y) = (self.x, self.y);
+        if (self.w >= 1040 && gxsink::button(self.w).contains(x, y))
+            || (self.menu && menu_item(4).contains(x, y))
+        {
+            self.browse();
+            return;
+        }
         if y < TOP {
             if self.w >= 1040 && privacy_button(self.w).contains(x, y) {
                 self.toggle_privacy();

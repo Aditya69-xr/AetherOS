@@ -1,6 +1,6 @@
 # Desktop boot records
 
-See [version 0.4](release-04.md) for current test evidence. The earlier profiles and release hashes below apply to their original images only.
+See [version 0.5](release-05.md) for current test evidence. The earlier profiles and release hashes below apply to their original images only.
 
 ## Desktop boot record · 0.3.0
 

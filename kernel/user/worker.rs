@@ -1,0 +1,59 @@
+//! Integer-only built-in M4 acceptance program. No pointers from the host.
+#![no_std]
+#![no_main]
+#[panic_handler]
+fn panic(_: &core::panic::PanicInfo) -> ! { loop {core::hint::spin_loop()} }
+
+core::arch::global_asm!(r#"
+.section .text._start,"ax"
+.global _start
+_start:
+    mov eax, 2
+    int 0x80
+    cmp eax, 1
+    je worker
+    cmp eax, 4
+    je spinner
+    cmp eax, 5
+    je invalid
+    cmp eax, 6
+    je nx
+    cmp eax, 7
+    je readonly
+    mov al, [rdi]
+    jmp fail
+spinner:
+    pause
+    jmp spinner
+invalid:
+    mov eax, 255
+    int 0x80
+    jmp fail
+nx:
+    lea rax, [rsp-8]
+    jmp rax
+readonly:
+    mov byte ptr [rip+_start], 0
+fail:
+    mov edi, 1
+    mov eax, 1
+    int 0x80
+    ud2
+worker:
+    mov r12d, 40
+    push r12
+    xor eax, eax
+    int 0x80
+    cmp r12, [rsp]
+    jne fail
+    add r12, 2
+    xor eax, eax
+    int 0x80
+    pop rbx
+    cmp rbx, 40
+    jne fail
+    mov rdi, r12
+    mov eax, 1
+    int 0x80
+    ud2
+"#);

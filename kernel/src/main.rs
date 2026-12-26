@@ -65,15 +65,21 @@ fn boot(info: &'static mut BootInfo) -> ! {
         Ok(screen) => screen,
         Err(reason) => fail(reason),
     };
+    if m.width == 1600 || m.width == 1920 {
+        screen.use_xrgb();
+    }
     if writeln!(Serial, "FRAMEBUFFER_OK {}x{}", m.width, m.height).is_err() {
         fail("serial timeout");
     }
     if let Err(reason) = screen.splash(env!("CARGO_PKG_VERSION")) {
         fail(reason);
     }
-    devices::init(&mut memory, offset).unwrap_or_else(|s| fail(s));
+    let selectors = devices::init(&mut memory, offset).unwrap_or_else(|s| fail(s));
     let _ = writeln!(Serial, "MEMORY_OK {} {}", memory.usable, memory.free());
-    let _ = writeln!(Serial, "ISOLATION_OK ring3=2 faults=2 resumed=1");
+    let _ = writeln!(
+        Serial,
+        "M4_OK elf=7 faults=4 resumed=1 budget=1 denied=1 freed=7 routes=7"
+    );
     let _ = writeln!(
         Serial,
         "IRQ_OK breakpoint=1 timer={} ps2=2",
@@ -87,8 +93,9 @@ fn boot(info: &'static mut BootInfo) -> ! {
         fail("unsupported desktop resolution")
     }
     let free = memory.free();
+    let usable = memory.usable;
     let stats = || Stats {
-        usable: memory.usable,
+        usable,
         free,
         heap: memory::HEAP_BYTES,
         used: memory::used(),
@@ -134,7 +141,9 @@ fn boot(info: &'static mut BootInfo) -> ! {
                     desk.motion(event)
                 }
             } else if let Some(key) = keyboard.byte(b) {
-                desk.key(key)
+                desk.key_with_router(key, |address| {
+                    arch::x86_64::isolation::route(&mut memory, offset, selectors, address)
+                })
             }
             if let Some(disk) = notebook.as_mut() {
                 desk.save_pending(|id, text| disk.save(id, text).is_ok());

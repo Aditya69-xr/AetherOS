@@ -24,99 +24,109 @@ impl Desktop {
                 c.data[range.clone()].copy_from_slice(&self.background[range]);
             }
         }
-        c.fill(rect(0, 0, w, TOP), BAR);
-        c.fill(rect(0, TOP - 1, w, 1), EDGE);
-        if w >= 800 {
-            c.mark(21, 14, 1);
-            c.text(56, 16, "A E T H E R", BOLD, TEXT);
-        } else {
-            c.mark(22, 14, 1)
-        }
-        for (i, s) in SPACES.iter().enumerate() {
-            let r = tab(w, i);
-            if i == self.space {
-                c.round(r, 9, 0x20413f);
-                c.center(r, s, BOLD, MINT)
+        if damage.y < TOP {
+            c.fill(rect(0, 0, w, TOP), BAR);
+            c.fill(rect(0, TOP - 1, w, 1), EDGE);
+            if w >= 800 {
+                c.mark(21, 14, 1);
+                c.text(56, 16, "A E T H E R", BOLD, TEXT);
             } else {
-                c.center(r, s, BOLD, DIM)
+                c.mark(22, 14, 1)
             }
-        }
-        if w >= 1040 {
-            if self.privacy {
-                c.round(privacy_button(w), 9, EDGE)
-            }
-            let x = w - 425;
-            c.line(x, 19, x + 9, 15, 2, MINT);
-            c.line(x + 9, 15, x + 18, 19, 2, MINT);
-            c.line(x, 19, x + 2, 29, 2, MINT);
-            c.line(x + 18, 19, x + 16, 29, 2, MINT);
-            c.line(x + 2, 29, x + 9, 35, 2, MINT);
-            c.line(x + 16, 29, x + 9, 35, 2, MINT);
-            c.text(
-                x + 30,
-                15,
-                if self.spaces[0].note.persistent {
-                    "Offline"
+            for (i, s) in SPACES.iter().enumerate() {
+                let r = tab(w, i);
+                if i == self.space {
+                    c.round(r, 9, 0x20413f);
+                    c.center(r, s, BOLD, MINT)
                 } else {
-                    "RAM only"
-                },
-                BODY,
-                TEXT,
-            );
+                    c.center(r, s, BOLD, DIM)
+                }
+            }
+            if w >= 1040 {
+                let b = gxsink::button(w);
+                c.round(b, 10, 0x152b42);
+                c.dot(b.x + 18, 25, 8, BLUE);
+                c.dot(b.x + 18, 25, 5, 0x152b42);
+                c.text(b.x + 34, 16, "Gxsink", BOLD, TEXT);
+                if self.privacy {
+                    c.round(privacy_button(w), 9, EDGE)
+                }
+                let x = w - 425;
+                c.line(x, 19, x + 9, 15, 2, MINT);
+                c.line(x + 9, 15, x + 18, 19, 2, MINT);
+                c.line(x, 19, x + 2, 29, 2, MINT);
+                c.line(x + 18, 19, x + 16, 29, 2, MINT);
+                c.line(x + 2, 29, x + 9, 35, 2, MINT);
+                c.line(x + 16, 29, x + 9, 35, 2, MINT);
+                c.text(
+                    x + 30,
+                    15,
+                    if self.spaces[0].note.persistent {
+                        "Offline"
+                    } else {
+                        "RAM only"
+                    },
+                    BODY,
+                    TEXT,
+                );
+            }
+            let r = tile_btn(w);
+            c.round(rect(r.x + 4, 17, 20, 16), 3, DIM);
+            c.fill(rect(r.x + 6, 19, 7, 12), BAR);
+            c.fill(rect(r.x + 15, 19, 7, 12), BAR);
+            c.text(r.x + 32, 16, "Tile", BOLD, DIM);
+            let r = memory_btn(w);
+            if self.memory {
+                c.round(r, 8, EDGE)
+            }
+            for i in 0..3 {
+                c.fill(rect(r.x + 8 + i * 6, 28 - i * 4, 3, 5 + i * 4), MINT)
+            }
+            c.text(r.x + 34, 16, "Memory", BOLD, TEXT);
+            c.fill(rect(w - 114, 15, 1, 20), EDGE);
+            c.dot(w - 95, 25, 4, MINT);
+            uptime(c, self.stats.seconds);
         }
-        let r = tile_btn(w);
-        c.round(rect(r.x + 4, 17, 20, 16), 3, DIM);
-        c.fill(rect(r.x + 6, 19, 7, 12), BAR);
-        c.fill(rect(r.x + 15, 19, 7, 12), BAR);
-        c.text(r.x + 32, 16, "Tile", BOLD, DIM);
-        let r = memory_btn(w);
-        if self.memory {
-            c.round(r, 8, EDGE)
+        if damage.x < DOCK + 16 {
+            let dy = dock_y(h);
+            let panel = rect(9, dy, 54, 313);
+            c.round(panel, 15, 0x3a4b63);
+            c.round(panel.inset(1), 14, BAR);
+            if self.menu {
+                c.round(rect(14, dy + 8, 44, 44), 11, EDGE)
+            }
+            for i in 0..4 {
+                let x = 25 + (i % 2) * 13;
+                let y = dy + 19 + (i / 2) * 13;
+                c.round(rect(x, y, 9, 9), 2, TEXT);
+                c.round(rect(x + 2, y + 2, 5, 5), 1, BAR);
+            }
+            c.fill(rect(19, dy + 61, 34, 1), EDGE);
+            let info = rect(14, dy + 202, 44, 44);
+            if self.memory {
+                c.round(info, 10, EDGE)
+            }
+            for i in 0..3 {
+                c.round(rect(25 + i * 8, dy + 221 - i * 5, 5, 7 + i * 5), 2, MINT)
+            }
+            c.fill(rect(19, dy + 247, 34, 1), EDGE);
+            let s = &self.spaces[self.space];
+            let active = s.active();
+            for a in 0..4 {
+                let r = dock(a, h);
+                if active == Some(a) {
+                    c.round(r, 12, 0x143442)
+                }
+                if s.order.contains(&a) {
+                    let n = if active == Some(a) { 20 } else { 6 };
+                    c.round(rect(10, r.y + 22 - n / 2, 3, n), 1, MINT)
+                }
+                icon(c, a, r.x + 8, r.y + 8);
+            }
         }
-        for i in 0..3 {
-            c.fill(rect(r.x + 8 + i * 6, 28 - i * 4, 3, 5 + i * 4), MINT)
-        }
-        c.text(r.x + 34, 16, "Memory", BOLD, TEXT);
-        c.fill(rect(w - 114, 15, 1, 20), EDGE);
-        c.dot(w - 95, 25, 4, MINT);
-        uptime(c, self.stats.seconds);
-
-        let dy = dock_y(h);
-        let panel = rect(9, dy, 54, 313);
-        c.round(panel, 15, 0x3a4b63);
-        c.round(panel.inset(1), 14, BAR);
-        if self.menu {
-            c.round(rect(14, dy + 8, 44, 44), 11, EDGE)
-        }
-        for i in 0..4 {
-            let x = 25 + (i % 2) * 13;
-            let y = dy + 19 + (i / 2) * 13;
-            c.round(rect(x, y, 9, 9), 2, TEXT);
-            c.round(rect(x + 2, y + 2, 5, 5), 1, BAR);
-        }
-        c.fill(rect(19, dy + 61, 34, 1), EDGE);
-        let info = rect(14, dy + 202, 44, 44);
-        if self.memory {
-            c.round(info, 10, EDGE)
-        }
-        for i in 0..3 {
-            c.round(rect(25 + i * 8, dy + 221 - i * 5, 5, 7 + i * 5), 2, MINT)
-        }
-        c.fill(rect(19, dy + 247, 34, 1), EDGE);
         let lengths = self.spaces.each_ref().map(|v| v.note.text.len());
         let s = &mut self.spaces[self.space];
         let active = s.active();
-        for a in 0..4 {
-            let r = dock(a, h);
-            if active == Some(a) {
-                c.round(r, 12, 0x143442)
-            }
-            if s.order.contains(&a) {
-                let n = if active == Some(a) { 20 } else { 6 };
-                c.round(rect(10, r.y + 22 - n / 2, 3, n), 1, MINT)
-            }
-            icon(c, a, r.x + 8, r.y + 8);
-        }
         if active.is_none() {
             let r = rect((w - 384) / 2 + DOCK / 2, h / 2 - 30, 384, 90);
             c.round(r, 14, BAR);
@@ -144,7 +154,7 @@ impl Desktop {
             c.clip = rect(r.x + 2, r.y + TITLEBAR, r.w - 4, r.h - TITLEBAR - 2).intersect(damage);
             match a {
                 NOTES => note(c, r, &mut s.note, self.space, focused),
-                TERM => super::terminal::draw(c, r, &s.terminal, focused),
+                TERM => super::terminal::draw(c, r, &s.terminal, focused, !s.note.persistent),
                 FILES => files(c, r, &lengths),
                 SETTINGS => settings(c, r, self.theme, self.speed, self.status),
                 _ => (),
@@ -229,10 +239,19 @@ impl Desktop {
             c.text(
                 x,
                 y + 263,
-                "Ctrl + Shift + K    Clear all       Esc    Close",
+                if self.reset_armed {
+                    "Enter discards all RAM files and notes. Esc cancels."
+                } else if !disk {
+                    "Ctrl+Shift+X   Reset private session    Esc   Close"
+                } else {
+                    "Ctrl + Shift + K    Clear all       Esc    Close"
+                },
                 SMALL,
                 DIM,
             );
+        }
+        if let Some(browser) = &self.browser {
+            browser.draw(c)
         }
         c.reset();
     }
@@ -508,8 +527,12 @@ fn launcher(c: &mut Canvas) {
             DIM,
         );
     }
-    c.text(102, 330, "Tab    Switch windows", SMALL, DIM);
-    c.text(102, 351, "Alt + L    Tile windows", SMALL, DIM);
+    let b = menu_item(4);
+    c.round(b, 8, PANEL);
+    c.dot(b.x + 23, b.y + 22, 11, BLUE);
+    c.dot(b.x + 23, b.y + 22, 7, PANEL);
+    c.text(b.x + 49, b.y + 12, "Gxsink", BODY, TEXT);
+    c.text(b.x + 185, b.y + 14, "Alt + G", SMALL, DIM);
 }
 fn budget(c: &mut Canvas, stats: Stats) {
     let x = c.w - 320;

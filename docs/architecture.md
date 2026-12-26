@@ -1,6 +1,6 @@
 # Aether architecture
 
-See [0.4.0](release-04.md) for current graphics, isolation and private launch details.
+See [0.5.0](release-05.md) for current graphics, isolation and private launch details.
 
 ## Historical desktop preview, version 0.3.0
 
@@ -35,7 +35,7 @@ The primary IDE slave must match the intended serial, capacity and volume header
 
 ## Roadmap
 
-M2 and M3 are implemented for the QEMU profile. To make the requested desktop usable early, the build also includes selected M6–M8 features as kernel components. The following table describes the intended separation after M4 and M5. Applications currently share a single privilege level and address space.
+M2 and M3 are implemented for the QEMU profile. To make the requested desktop usable early, the build also includes selected M6–M8 features as kernel components. The following table describes the intended separation after M4 and M5. The M4 acceptance tasks and Gxsink typed-address checker now use isolated user address spaces. Desktop apps still run in the kernel.
 
 Adopt a modular monolithic kernel for the first usable version. Start with drivers compiled into the kernel and explicit internal interfaces. Once processes and IPC work, move policy, the compositor and applications into user space. Do not describe this design as a microkernel. Keep application failures out of kernel privilege wherever possible.
 

@@ -5,6 +5,7 @@ use alloc::{collections::VecDeque, vec};
 const COMMANDS: &[&str] = &[
     "help", "ls", "pwd", "cat", "wc", "echo", "fetch", "mem", "uptime", "clear", "forget",
     "privacy", "notes", "files", "settings", "study", "build", "focus", "split", "newtab",
+    "gxsink", "dir", "type", "touch", "rm", "del", "uname", "ls /tmp",
 ];
 const LIMIT: usize = 256;
 const OUTPUT: usize = 128;
@@ -341,6 +342,7 @@ impl Terminal {
 }
 impl Desktop {
     pub(super) fn command(&mut self) {
+        let private = !self.spaces[self.space].note.persistent;
         let t = &mut self.spaces[self.space].terminal;
         t.tip = "";
         let p = t.current();
@@ -364,20 +366,58 @@ impl Desktop {
             t.forget(&mut self.clipboard);
             return;
         }
-        p.remember(&raw);
+        if private {
+            p.output.clear();
+            p.quiet = true;
+        } else {
+            p.remember(&raw);
+            p.push(format!("> {line}"), MINT);
+        }
         p.error = false;
-        p.push(format!("> {line}"), MINT);
         match line {
             "help" => {
                 p.push("ls  pwd  cat  wc  echo  fetch  mem  uptime".into(), LILAC);
                 p.push("study  build  focus  notes  files  settings".into(), TEXT);
-                p.push("split  newtab  clear  privacy  forget".into(), TEXT);
+                p.push("split  newtab  clear  privacy  forget  gxsink".into(), TEXT);
                 p.push(
-                    "Tab complete   Ctrl+R recall   Ctrl+Shift+P commands".into(),
+                    "dir /tmp   echo hi > /tmp/demo   type /tmp/demo".into(),
+                    TEXT,
+                );
+                p.push("touch /tmp/file   rm /tmp/file   uname".into(), TEXT);
+                p.push(
+                    if private {
+                        "Tab complete   Recall off   Ctrl+Shift+P commands"
+                    } else {
+                        "Tab complete   Ctrl+R recall   Ctrl+Shift+P commands"
+                    }
+                    .into(),
                     DIM,
                 );
             }
-            "ls" => p.push("Study.txt   Build.txt   Focus.txt".into(), LILAC),
+            "gxsink" => self.browse(),
+            "uname" | "uname -a" => p.push(
+                format!("Aether {} x86_64", env!("CARGO_PKG_VERSION")),
+                LILAC,
+            ),
+            "ls /" | "dir /" => p.push("notes    tmp".into(), LILAC),
+            "ls /tmp" | "dir /tmp" => p.push(self.scratch.list(), LILAC),
+            _ if line.starts_with("touch ")
+                || line.starts_with("rm ")
+                || line.starts_with("del ")
+                || (line.starts_with("echo ")
+                    && (line.contains(" > ") || line.contains(" >> "))) =>
+            {
+                match self.scratch.edit(line) {
+                    Ok(msg) => p.push(msg.into(), MINT),
+                    Err(msg) => {
+                        p.error = true;
+                        p.push(msg.into(), GOLD)
+                    }
+                }
+            }
+            "dir" | "dir /notes" | "ls /notes" | "ls" => {
+                p.push("Study.txt   Build.txt   Focus.txt".into(), LILAC)
+            }
             "pwd" => p.push("/notes".into(), TEXT),
             "fetch" => p.push(
                 format!(
@@ -404,7 +444,12 @@ impl Desktop {
             }
             "privacy" => {
                 p.push(
-                    "Offline. Terminal history stays in this session.".into(),
+                    if private {
+                        "RAM only. Recall off. Only latest output retained."
+                    } else {
+                        "Offline. Terminal history stays in this session."
+                    }
+                    .into(),
                     MINT,
                 );
                 p.push("forget clears tabs and the guest clipboard.".into(), TEXT)
@@ -419,17 +464,32 @@ impl Desktop {
             "newtab" => t.add(),
             "echo" => p.push(String::new(), TEXT),
             _ if line.starts_with("echo ") => p.push(line[5..].into(), TEXT),
-            _ if line.starts_with("cat ") || line.starts_with("wc ") => {
+            _ if line.starts_with("cat ")
+                || line.starts_with("type ")
+                || line.starts_with("wc ") =>
+            {
                 let name = line.split_once(' ').unwrap().1.trim();
-                let Some(i) = SPACES
-                    .iter()
-                    .position(|s| name.eq_ignore_ascii_case(&format!("{s}.txt")))
-                else {
-                    p.error = true;
-                    p.push("Unknown note. Use ls.".into(), GOLD);
-                    return;
+                let text = if name.starts_with("/tmp/") {
+                    match self.scratch.read(name) {
+                        Ok(data) => String::from(data),
+                        Err(msg) => {
+                            p.error = true;
+                            p.push(msg.into(), GOLD);
+                            return;
+                        }
+                    }
+                } else {
+                    let name = name.strip_prefix("/notes/").unwrap_or(name);
+                    let Some(i) = SPACES
+                        .iter()
+                        .position(|s| name.eq_ignore_ascii_case(&format!("{s}.txt")))
+                    else {
+                        p.error = true;
+                        p.push("Unknown note. Use ls.".into(), GOLD);
+                        return;
+                    };
+                    self.spaces[i].note.text.clone()
                 };
-                let text = self.spaces[i].note.text.clone();
                 let p = self.spaces[self.space].terminal.current();
                 if line.starts_with("wc ") {
                     p.push(
@@ -442,7 +502,7 @@ impl Desktop {
                         TEXT,
                     )
                 } else if text.is_empty() {
-                    p.push("Empty note".into(), DIM)
+                    p.push("Empty file".into(), DIM)
                 } else {
                     for row in text.lines() {
                         p.push(row.into(), TEXT)
@@ -457,7 +517,7 @@ impl Desktop {
     }
 }
 
-pub(super) fn draw(c: &mut Canvas, r: Rect, t: &Terminal, focused: bool) {
+pub(super) fn draw(c: &mut Canvas, r: Rect, t: &Terminal, focused: bool, private: bool) {
     let clip = c.clip;
     let y = r.y + TITLEBAR;
     let w = t.tab_width(r);
@@ -500,7 +560,7 @@ pub(super) fn draw(c: &mut Canvas, r: Rect, t: &Terminal, focused: bool) {
         let b = t.bounds(r, i);
         c.clip = b.intersect(clip);
         if c.clip.w > 0 && c.clip.h > 0 {
-            draw_pane(c, p, b, focused && i == t.selected(), i)
+            draw_pane(c, p, b, focused && i == t.selected(), i, private)
         }
         c.clip = clip;
     }
@@ -530,14 +590,18 @@ pub(super) fn draw(c: &mut Canvas, r: Rect, t: &Terminal, focused: bool) {
         c.text(
             r.x + r.w - 348,
             bottom + 7,
-            "History in RAM    /    Ctrl + Shift + K to forget",
+            if private {
+                "Recall off    /    Ctrl + Shift + K to clear"
+            } else {
+                "History in RAM    /    Ctrl + Shift + K to forget"
+            },
             SMALL,
             DIM,
         );
     }
     c.text(r.x + r.w - 76, bottom + 7, "ASCII", BOLD, DIM);
 }
-fn draw_pane(c: &mut Canvas, p: &Pane, b: Rect, active: bool, index: usize) {
+fn draw_pane(c: &mut Canvas, p: &Pane, b: Rect, active: bool, index: usize, private: bool) {
     let wide = b.w >= 610;
     let font = if wide { MONO } else { COMPACT };
     let cell = advance(font, b' ');
@@ -583,7 +647,9 @@ fn draw_pane(c: &mut Canvas, p: &Pane, b: Rect, active: bool, index: usize) {
                     c.text(
                         x,
                         y,
-                        if wide {
+                        if private {
+                            "Tab  complete    Recall off"
+                        } else if wide {
                             "Tab  complete     Ctrl+R  history     help  commands"
                         } else {
                             "Tab  complete    Ctrl+R  recall"

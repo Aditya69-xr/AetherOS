@@ -12,6 +12,13 @@ fn base(name: &str) -> Result<String> {
     Ok(path)
 }
 
+// Windows QEMU rejects dump-guest-core=off. Windows host dumps remain in scope
+// for the operator. Other hosts must support the restriction or fail to boot.
+const MACHINE: &str = if cfg!(windows) {
+    "pc"
+} else {
+    "pc,dump-guest-core=off"
+};
 fn machine(qemu: &OsStr, name: Option<&str>) -> Command {
     let serial = name.map_or_else(|| String::from("null"), |s| format!("file:{s}.log"));
     let mut cmd = Command::new(qemu);
@@ -30,7 +37,7 @@ fn machine(qemu: &OsStr, name: Option<&str>) -> Command {
         "-fw_cfg",
         &format!("name=opt/aether/display,string={code}"),
         "-machine",
-        "pc",
+        MACHINE,
         "-accel",
         "tcg",
         "-smp",
@@ -362,6 +369,8 @@ pub fn traffic(qemu: &OsStr, timeout: Duration) -> Result<()> {
             let mut scene = crate::interaction::Scene::ephemeral(dims);
             scene.check(&mut monitor, &name)?;
             scene.ram_note(&mut monitor, &name)?;
+            scene.browser(&mut monitor, &name)?;
+            scene.reset_private(&mut monitor, &name)?;
             sleep(Duration::from_secs(5));
             monitor.inspect_idle()?;
         }
@@ -443,6 +452,7 @@ mod tests {
         let args: Vec<_> = cmd.get_args().map(|s| s.to_str().unwrap()).collect();
         for (key, v) in [
             ("-nic", "none"),
+            ("-machine", MACHINE),
             ("-monitor", "none"),
             ("-serial", "null"),
             ("-parallel", "none"),

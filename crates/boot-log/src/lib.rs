@@ -7,7 +7,7 @@ pub fn inspect(text: &str) -> Result<Option<(usize, usize)>, &'static str> {
     if lower.contains("panic") || lower.contains("aether_fail") {
         return Err("guest reported a failure");
     }
-    if text.len() > 256 || !text.is_ascii() {
+    if text.len() > 320 || !text.is_ascii() {
         return Err("unexpected serial output");
     }
     let mut lines = text.split_inclusive('\n');
@@ -39,7 +39,7 @@ pub fn inspect(text: &str) -> Result<Option<(usize, usize)>, &'static str> {
     memory(mem)?;
     match next() {
         None => return Ok(None),
-        Some("ISOLATION_OK ring3=2 faults=2 resumed=1") => (),
+        Some("M4_OK elf=7 faults=4 resumed=1 budget=1 denied=1 freed=7 routes=7") => (),
         _ => return Err("missing isolation check"),
     }
     let Some(irq) = next() else { return Ok(None) };
@@ -93,7 +93,7 @@ fn dimension(s: &str) -> Result<usize, &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const GOOD: &str = "BOOT_ENTRY\nSERIAL_OK\nFRAMEBUFFER_OK 1024x768\nMEMORY_OK 262287360 237064192\nISOLATION_OK ring3=2 faults=2 resumed=1\nIRQ_OK breakpoint=1 timer=3 ps2=2\nNOTES_OK disk\nDESKTOP_OK\nAETHER_READY\n";
+    const GOOD: &str = "BOOT_ENTRY\nSERIAL_OK\nFRAMEBUFFER_OK 1024x768\nMEMORY_OK 262287360 237064192\nM4_OK elf=7 faults=4 resumed=1 budget=1 denied=1 freed=7 routes=7\nIRQ_OK breakpoint=1 timer=3 ps2=2\nNOTES_OK disk\nDESKTOP_OK\nAETHER_READY\n";
 
     #[test]
     fn accepts_only_complete_records() {
@@ -131,8 +131,10 @@ mod tests {
             GOOD.repeat(2),
             GOOD.replace("disk", "ram"),
             GOOD.replace("timer=3", "timer=0"),
-            GOOD.replace("faults=2", "faults=0"),
+            GOOD.replace("faults=4", "faults=0"),
             GOOD.replace("resumed=1", "resumed=0"),
+            GOOD.replace("routes=7", "routes=0"),
+            GOOD.replace("freed=7", "freed=6"),
             GOOD.replace("262287360", "4096"),
             GOOD.replace("DESKTOP_OK\n", ""),
             format!("garbage\n{GOOD}"),

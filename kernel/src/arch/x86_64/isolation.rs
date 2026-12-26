@@ -1,91 +1,146 @@
-//! Single-CPU boot check. No external instructions or user-supplied registers.
-use super::memory::{Fixture, Memory, KERNEL_TEST};
-use core::{
-    arch::asm,
-    sync::atomic::{AtomicU64, Ordering::SeqCst},
-};
+//! Single-core scheduler for the embedded, integer-only acceptance executable.
+//! Not an interface for arbitrary binaries. No FPU, TLS or external inputs.
+use super::memory::{Memory, Space, KERNEL_TEST};
+use core::sync::atomic::{AtomicU64, Ordering};
 use x86_64::{
-    instructions::segmentation::{Segment, CS, SS},
-    registers::{
-        control::{Cr2, Cr3},
-        rflags::RFlags,
-    },
-    structures::{
-        gdt::SegmentSelector,
-        idt::{InterruptDescriptorTable, InterruptStackFrame, PageFaultErrorCode},
-    },
-    PrivilegeLevel as Ring, VirtAddr,
+    registers::control::Cr3, structures::idt::InterruptDescriptorTable, PrivilegeLevel, VirtAddr,
 };
 
-static RIP: AtomicU64 = AtomicU64::new(0);
-static RSP: AtomicU64 = AtomicU64::new(0);
-static KCS: AtomicU64 = AtomicU64::new(0);
-static KSS: AtomicU64 = AtomicU64::new(0);
-static ACTIVE: AtomicU64 = AtomicU64::new(0);
-static RESULT: AtomicU64 = AtomicU64::new(0);
-static ADDRESS: AtomicU64 = AtomicU64::new(0);
+static TIMER: AtomicU64 = AtomicU64::new(0);
+static FAULT: AtomicU64 = AtomicU64::new(0);
+const ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/worker.elf"));
+core::arch::global_asm!(include_str!("switch.S"),timer=sym TIMER,fault=sym FAULT);
+
+extern "C" {
+    fn dispatch_user(ctx: *mut Context) -> u64;
+    fn task_timer();
+    fn task_fault();
+    fn task_call();
+}
 
 pub(super) fn install(idt: &mut InterruptDescriptorTable) {
-    idt[0x80u8]
-        .set_handler_fn(yielded)
-        .set_privilege_level(Ring::Ring3);
-    idt.page_fault.set_handler_fn(fault);
+    TIMER.store(idt[32u8].handler_addr().as_u64(), Ordering::SeqCst);
+    FAULT.store(idt.page_fault.handler_addr().as_u64(), Ordering::SeqCst);
+    // SAFETY: each assembly gate consumes the correct hardware stack frame.
+    // Kernel timer and page faults tail-call the original handlers unchanged.
+    unsafe {
+        idt[32u8].set_handler_addr(VirtAddr::from_ptr(task_timer as *const ()));
+        idt.page_fault
+            .set_handler_addr(VirtAddr::from_ptr(task_fault as *const ()));
+        idt[0x80u8]
+            .set_handler_addr(VirtAddr::from_ptr(task_call as *const ()))
+            .set_privilege_level(PrivilegeLevel::Ring3);
+    }
 }
 
-fn resume(f: &mut InterruptStackFrame, delta: u64, result: u64) {
-    let ip = ACTIVE.swap(0, SeqCst);
-    if ip == 0
-        || f.code_segment.rpl() != Ring::Ring3
-        || f.instruction_pointer.as_u64() != ip + delta
-    {
-        crate::fail("unexpected probe exit");
-    }
-    RESULT.store(result, SeqCst);
-    // SAFETY: return only to the saved kernel continuation of the active
-    // probe. All return state comes from supervisor-only storage.
-    unsafe {
-        f.as_mut().update(|frame| {
-            frame.instruction_pointer = VirtAddr::new(RIP.load(SeqCst));
-            frame.stack_pointer = VirtAddr::new(RSP.load(SeqCst));
-            frame.code_segment = SegmentSelector(KCS.load(SeqCst) as u16);
-            frame.stack_segment = SegmentSelector(KSS.load(SeqCst) as u16);
-            frame.cpu_flags = RFlags::from_bits_retain(2);
-        });
-    }
+// Exact pop order from switch.S followed by the five IRET words and CR2.
+#[repr(C)]
+#[derive(Default)]
+struct Context {
+    ax: u64,
+    di: u64,
+    remaining: [u64; 13],
+    ip: u64,
+    cs: u64,
+    flags: u64,
+    sp: u64,
+    ss: u64,
+    address: u64,
 }
-extern "x86-interrupt" fn yielded(mut f: InterruptStackFrame) {
-    resume(&mut f, 8, 1);
+const _: () = assert!(core::mem::size_of::<Context>() == 21 * 8);
+struct Task {
+    space: Space,
+    context: Context,
+    pid: u64,
+    slices: u8,
 }
-extern "x86-interrupt" fn fault(mut f: InterruptStackFrame, error: PageFaultErrorCode) {
-    if !matches!(error.bits(), 4 | 5)
-        || Cr2::read().ok().map(|a| a.as_u64()) != Some(ADDRESS.load(SeqCst))
-    {
-        crate::fail("unexpected page fault");
+impl Task {
+    fn step(&mut self) -> Result<Option<Exit>, &'static str> {
+        let (root, flags) = Cr3::read();
+        let ctx = &mut self.context;
+        if ctx.cs & 3 != 3 || ctx.ss & 3 != 3 || ctx.flags & 0x3000 != 0 || ctx.flags & 512 == 0 {
+            return Err("invalid return context");
+        }
+        // SAFETY: only kernel-created contexts and CPU trap frames are used.
+        // Both roots map this kernel stack. No other CPU or task can run here.
+        let event = unsafe {
+            Cr3::write(self.space.root, flags);
+            let event = dispatch_user(ctx);
+            Cr3::write(root, flags);
+            event
+        };
+        Ok(match event {
+            0 => match ctx.ax {
+                0 => {
+                    ctx.ax = 0;
+                    None
+                } // yield
+                1 => Some(Exit::Code(ctx.di)),
+                2 => {
+                    ctx.ax = self.pid;
+                    None
+                } // getpid
+                _ => Some(Exit::Denied),
+            },
+            2 => {
+                self.slices += 1;
+                (self.slices >= 3).then_some(Exit::Budget)
+            }
+            n if n & 256 != 0 => Some(Exit::Fault(n & !256, ctx.address)),
+            _ => return Err("bad scheduler event"),
+        })
     }
-    resume(&mut f, 0, error.bits());
 }
 
-fn run(task: &Fixture, sel: (u16, u16), addr: u64) -> u64 {
-    let (old, flags) = Cr3::read();
-    KCS.store(CS::get_reg().0.into(), SeqCst);
-    KSS.store(SS::get_reg().0.into(), SeqCst);
-    ADDRESS.store(addr, SeqCst);
-    RESULT.store(0, SeqCst);
-    ACTIVE.store(task.ip, SeqCst);
-    // SAFETY: both roots share supervisor mappings. IF stays clear. The
-    // immutable fixture modifies only AL and flags and exits via our IDT.
-    // This leaves other registers live and MUST NOT run third-party code.
-    unsafe {
-        Cr3::write(task.root, flags);
-        asm!("mov [{sp}], rsp","lea rax, [rip + 2f]","mov [{ret}], rax",
-            "push {ss}","push {top}","push 2","push {cs}","push {ip}","iretq","2:",
-            sp=in(reg) RSP.as_ptr(),ret=in(reg) RIP.as_ptr(),
-            ss=in(reg) u64::from(sel.1),top=in(reg) task.stack,
-            cs=in(reg) u64::from(sel.0),ip=in(reg) task.ip,
-            in("rdi") addr,out("rax") _);
-        Cr3::write(old, flags);
-    }
-    RESULT.load(SeqCst)
+#[derive(PartialEq)]
+enum Exit {
+    Code(u64),
+    Denied,
+    Budget,
+    Fault(u64, u64),
+}
+
+/// A fresh private process per typed URL. Only a bounded copy and a numeric
+/// result cross this boundary. No borrowed user pointer survives a dispatch.
+pub fn route(
+    memory: &mut Memory,
+    offset: u64,
+    selectors: (u16, u16),
+    address: &str,
+) -> Option<usize> {
+    const ROUTER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/router.elf"));
+    x86_64::instructions::interrupts::without_interrupts(|| {
+        let space = memory.load(offset, 7, ROUTER, address.as_bytes()).ok()?;
+        let mut context = Context {
+            ip: space.ip,
+            sp: space.stack - 8,
+            cs: selectors.0.into(),
+            ss: selectors.1.into(),
+            flags: 0x202,
+            di: space.stack - 4096,
+            ..Context::default()
+        };
+        context.remaining[0] = address.len() as u64; // RSI
+        let mut task = Task {
+            space,
+            context,
+            pid: 8,
+            slices: 0,
+        };
+        let mut page = None;
+        for _ in 0..8 {
+            match task.step() {
+                Ok(None) => continue,
+                Ok(Some(Exit::Code(id @ 1..=5))) => page = Some(id as usize - 1),
+                _ => (),
+            }
+            break;
+        }
+        memory
+            .reap(offset, task.space)
+            .unwrap_or_else(|s| crate::fail(s));
+        page
+    })
 }
 
 pub(super) fn check(
@@ -93,19 +148,77 @@ pub(super) fn check(
     offset: u64,
     selectors: (u16, u16),
 ) -> Result<(), &'static str> {
-    let a = memory.fixture(offset, 0)?;
-    let b = memory.fixture(offset, 1)?;
-    let own = a.stack - 8;
-    if run(&a, selectors, own) != 1
-        || run(&b, selectors, own) != 4
-        || run(&b, selectors, KERNEL_TEST) != 5
-        || run(&a, selectors, own) != 1
-    {
-        return Err("ring 3 boundary");
+    let before = memory.free();
+    let mut queue = alloc::collections::VecDeque::new();
+    let mut first = 0;
+    let mut sixth = 0;
+    for pid in 1..=7 {
+        let space = memory.load(offset, pid - 1, ELF, &[])?;
+        if pid == 1 {
+            first = space.stack - 8
+        }
+        if pid == 6 {
+            sixth = space.stack - 8
+        }
+        let context = Context {
+            ip: space.ip,
+            sp: space.stack,
+            cs: selectors.0.into(),
+            ss: selectors.1.into(),
+            flags: 0x202,
+            di: if pid == 3 { KERNEL_TEST } else { first },
+            ..Context::default()
+        };
+        queue.push_back(Task {
+            space,
+            context,
+            pid,
+            slices: 0,
+        });
     }
-    // SAFETY: reserved, initialized stack frames, no probe is running.
-    if unsafe { (a.counter.read_volatile(), b.counter.read_volatile()) } != (2, 0) {
-        return Err("probe counters");
+    let expected = [
+        Exit::Code(42),
+        Exit::Fault(4, first),
+        Exit::Fault(5, KERNEL_TEST),
+        Exit::Budget,
+        Exit::Denied,
+        Exit::Fault(21, sixth),
+        Exit::Fault(7, aether_memory::elf::ENTRY),
+    ];
+    let mut finished = 0u8;
+    for _ in 0..128 {
+        let Some(mut task) = queue.pop_front() else {
+            break;
+        };
+        match task.step()? {
+            None => queue.push_back(task),
+            Some(result) => {
+                if result != expected[task.pid as usize - 1] {
+                    return Err("unexpected process result");
+                }
+                if task.pid == 1 && finished & 6 != 6 {
+                    return Err("scheduler order");
+                }
+                finished |= 1 << (task.pid - 1);
+                memory.reap(offset, task.space)?;
+            }
+        }
+    }
+    for (address, expected) in [
+        ("aether://home", Some(0)),
+        ("aether://terminal", Some(1)),
+        ("aether://privacy", Some(2)),
+        ("aether://kernel", Some(3)),
+        ("aether://keys", Some(4)),
+        ("https://example.invalid", None),
+        ("aether://home/", None),
+    ] {
+        if route(memory, offset, selectors, address) != expected {
+            return Err("isolated address check");
+        }
+    }
+    if finished != 127 || memory.free() != before {
+        return Err("process cleanup");
     }
     Ok(())
 }

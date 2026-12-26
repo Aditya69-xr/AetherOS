@@ -131,23 +131,69 @@ impl Memory {
     }
 }
 pub(super) const KERNEL_TEST: u64 = BASE;
-pub(super) struct Fixture {
+struct Owned<'a> {
+    pool: &'a mut Pool,
+    pages: alloc::vec::Vec<aether_memory::PhysicalFrame>,
+}
+// SAFETY: delegates to the same unique frame pool and retains ownership
+// of both leaf frames and page tables until after the final CR3 switch.
+unsafe impl FrameAllocator<Size4KiB> for Owned<'_> {
+    fn allocate_frame(&mut self) -> Option<PhysFrame> {
+        let f = self.pool.0.take()?;
+        self.pages.push(f);
+        Some(PhysFrame::containing_address(PhysAddr::new(f.address())))
+    }
+}
+
+pub(super) struct Space {
     pub root: PhysFrame,
     pub ip: u64,
     pub stack: u64,
-    pub counter: *const u8,
+    pages: alloc::vec::Vec<aether_memory::PhysicalFrame>,
 }
 
 impl Memory {
-    // Fixed boot probes only. Keep the private tables and pages reserved until reboot.
-    pub(super) fn fixture(&mut self, offset: u64, slot: u64) -> Result<Fixture, &'static str> {
+    /// Only after all execution has returned to the boot root.
+    pub(super) fn reap(&mut self, offset: u64, space: Space) -> Result<(), &'static str> {
+        if Cr3::read().0 == space.root {
+            return Err("active root");
+        }
+        for frame in space.pages {
+            let ptr = (VirtAddr::new(offset) + frame.address()).as_mut_ptr::<u64>();
+            // SAFETY: the private mappings are inactive and never global.
+            // Scrub all user pages and page tables before returning to the pool.
+            for i in 0..512 {
+                unsafe { ptr.add(i).write_volatile(0) }
+            }
+            self.pool
+                .0
+                .release(frame)
+                .map_err(|_| "invalid frame release")?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn load(
+        &mut self,
+        offset: u64,
+        slot: u64,
+        image: &[u8],
+        input: &[u8],
+    ) -> Result<Space, &'static str> {
+        let program = aether_memory::elf::text(image).ok_or("invalid worker ELF")?;
+        if slot >= 16 || input.len() > 96 {
+            return Err("task limit");
+        }
+        let mut owned = Owned {
+            pool: &mut self.pool,
+            pages: alloc::vec::Vec::with_capacity(6),
+        };
         let direct = |f: PhysFrame| VirtAddr::new(offset) + f.start_address().as_u64();
-        let mut fresh = || self.pool.allocate_frame().ok_or("fixture allocation");
+        let mut fresh = || owned.allocate_frame().ok_or("task allocation");
         let root = fresh()?;
         let code = fresh()?;
         let data = fresh()?;
-        // mov al,[rdi] / inc byte [rsp-8] / int 80h / ud2
-        let program: [u8; 10] = [0x8a, 0x07, 0xfe, 0x44, 0x24, 0xf8, 0xcd, 0x80, 0x0f, 0x0b];
+
         // SAFETY: fresh exclusive frames via loader direct map. Single CPU,
         // interrupts disabled, no mutable reference to the current root.
         let entries = unsafe {
@@ -159,6 +205,11 @@ impl Memory {
             direct(data)
                 .as_mut_ptr::<u8>()
                 .write_bytes(0, PAGE as usize);
+            core::ptr::copy_nonoverlapping(
+                input.as_ptr(),
+                direct(data).as_mut_ptr::<u8>(),
+                input.len(),
+            );
             &mut *dst
         };
         if !entries[64usize].is_unused() {
@@ -169,8 +220,8 @@ impl Memory {
         }
         // SAFETY: only populate a previously empty subtree in this private root.
         let mut table = unsafe { OffsetPageTable::new(entries, VirtAddr::new(offset)) };
-        let ip = (64u64 << 39) + slot * 0x10000;
-        let stack = ip + 3 * PAGE;
+        let ip = aether_memory::elf::ENTRY;
+        let stack = ip + slot * 0x10000 + 3 * PAGE;
         let user = Flags::PRESENT | Flags::USER_ACCESSIBLE;
         for (addr, frame, flags) in [
             (ip, code, user),
@@ -183,15 +234,15 @@ impl Memory {
             let page = Page::<Size4KiB>::containing_address(VirtAddr::new(addr));
             // SAFETY: inactive address space, freshly initialized frames,
             // guard page between code and stack remains absent.
-            unsafe { table.map_to(page, frame, flags, &mut *self.pool) }
-                .map_err(|_| "fixture mapping")?
+            unsafe { table.map_to(page, frame, flags, &mut owned) }
+                .map_err(|_| "task mapping")?
                 .ignore();
         }
-        Ok(Fixture {
+        Ok(Space {
             root,
             ip,
             stack,
-            counter: (direct(data) + PAGE - 8u64).as_ptr(),
+            pages: owned.pages,
         })
     }
 }

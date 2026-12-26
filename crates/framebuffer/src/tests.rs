@@ -114,3 +114,19 @@ fn clipped_region_preserves_other_pixels_and_padding() {
         }
     }
 }
+#[test]
+fn xrgb_fast_path_matches_reference_and_respects_pitch() {
+    let mut fast = vec![0u8; 67 * 39 * 4];
+    let mut normal = fast.clone();
+    let mut screen = Screen::new(&mut fast, 64, 39, 67, 4, Format::Bgr).unwrap();
+    screen.use_xrgb();
+    let mut image = vec![0x435612; 64 * 39];
+    screen.present(&image, None, (0, 0));
+    image[10 * 64 + 61] = 0x110aff;
+    screen.update_area(&image, 61, 10, usize::MAX, 1);
+    screen.present(&image, Some((0, 0)), (61, 10));
+    Screen::new(&mut normal, 64, 39, 67, 4, Format::Bgr)
+        .unwrap()
+        .present(&image, None, (61, 10));
+    assert_eq!(fast, normal);
+}

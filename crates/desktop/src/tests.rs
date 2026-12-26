@@ -152,6 +152,7 @@ fn type_ascii(d: &mut Desktop, s: &str) {
 fn terminal_line_editing_completion_and_paste_guards() {
     use Key::*;
     let mut d = Desktop::new(640, 400, Stats::default());
+    d.load_notes([None, None, None]);
     d.key(Alt(b't'));
     type_ascii(&mut d, "cat s");
     d.key(Tab);
@@ -300,4 +301,77 @@ fn malformed_layout_records_are_atomic() {
         assert!(d.restore_layout(&mutation).is_none());
         assert_eq!(d.layout(), valid);
     }
+}
+#[test]
+fn private_commands_and_discard_confirmation() {
+    use Key::*;
+    let mut d = Desktop::new(1280, 720, Stats::default());
+    d.key(Alt(b't'));
+    for cmd in ["echo canary > /tmp/x", "type /tmp/x", "uname"] {
+        type_ascii(&mut d, cmd);
+        d.key(Enter);
+        d.key(Up);
+        assert!(d.spaces[d.space].terminal.pane().line.is_empty());
+    }
+    let p = d.spaces[d.space].terminal.pane();
+    assert!(p.output.len() == 1 && !p.output[0].0.contains("canary"));
+    assert_eq!(d.scratch.read("/tmp/x"), Ok("canary\n"));
+    d.key(Alt(b'n'));
+    d.key(Ctrl(b'a'));
+    type_ascii(&mut d, "secret");
+    d.key(Ctrl(b's'));
+    d.clipboard = "secret".into();
+    d.key(Alt(b'p'));
+    d.key(ShiftCtrl(b'x'));
+    d.key(Esc);
+    assert_eq!(d.spaces[d.space].note.text, "secret");
+    d.key(Alt(b'p'));
+    d.key(ShiftCtrl(b'x'));
+    d.key(Enter);
+    assert!(d.clipboard.is_empty() && d.scratch.len() == 0 && !d.privacy);
+    assert!(!d.spaces[d.space].note.text.contains("secret"));
+    assert!(!d.layout().contains("canary"));
+    d.save_pending(|_, _| panic!("private reset wrote data"));
+}
+#[test]
+fn persistent_notes_cannot_be_reset_from_privacy_panel() {
+    use Key::*;
+    let mut d = Desktop::new(640, 400, Stats::default());
+    d.load_notes([Some("keep".into()), None, None]);
+    d.key(Alt(b'p'));
+    d.key(ShiftCtrl(b'x'));
+    d.key(Enter);
+    assert!(d.privacy && !d.reset_armed);
+    assert_eq!(d.spaces[0].note.text, "keep");
+}
+
+#[test]
+fn gxsink_and_terminal_clipping_match_full_repaint() {
+    use Key::*;
+    let mut d = Desktop::new(1280, 720, Stats::default());
+    d.key(Alt(b't'));
+    d.redraw(Stats::default());
+    for k in [
+        Text(b'l'),
+        Text(b's'),
+        Enter,
+        Alt(b'g'),
+        Text(b'3'),
+        Ctrl(b'l'),
+        Text(b'x'),
+        Back,
+        Enter,
+        Alt(b'w'),
+    ] {
+        d.key(k);
+        let damage = d.redraw(Stats::default());
+        if k == Text(b'x') {
+            assert!(matches!(damage,Damage::Region(r) if r.h<=40))
+        }
+        let actual = d.pixels().to_vec();
+        d.dirty = true;
+        d.redraw(Stats::default());
+        assert!(actual == d.pixels(), "stale pixels after {k:?}")
+    }
+    assert!(d.browser.is_none());
 }

@@ -1,4 +1,4 @@
-Aether OS 0.4.0 developer desktop preview
+Aether OS 0.5.0 developer desktop preview
 Read README.md and docs/agent-status.md for current scope and controls.
 Run .\dev.ps1 private (temporary session) or .\dev.ps1 launch (unencrypted notes) for the existing image, or .\setup.ps1 -Headless and .\dev.ps1 interact to rebuild and verify.
 Keep user notes in data/notes.img private. Tests use separate virtual disks.

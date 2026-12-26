@@ -18,6 +18,7 @@ pub struct Screen<'a> {
     pitch: usize,
     step: usize,
     format: Format,
+    xrgb: bool,
 }
 
 impl<'a> Screen<'a> {
@@ -50,7 +51,13 @@ impl<'a> Screen<'a> {
             pitch,
             step,
             format,
+            xrgb: false,
         })
+    }
+
+    /// Only for VGA surfaces whose fourth byte is ignored by scanout.
+    pub fn use_xrgb(&mut self) {
+        self.xrgb = self.step == 4 && self.format == Format::Bgr;
     }
 
     pub fn pixel(&mut self, x: usize, y: usize, mut rgb: [u8; 3]) {
@@ -87,7 +94,11 @@ impl Screen<'_> {
             let src = &image[line * self.width + x..line * self.width + end];
             let start = line * self.pitch + x * self.step;
             let dest = &mut self.buf[start..start + src.len() * self.step];
-            if self.step == 4 && self.format == Format::Bgr {
+            if self.xrgb {
+                for (pixel, out) in src.iter().zip(dest.as_chunks_mut::<4>().0) {
+                    *out = pixel.to_le_bytes();
+                }
+            } else if self.step == 4 && self.format == Format::Bgr {
                 for (p, d) in src.iter().zip(dest.as_chunks_mut::<4>().0) {
                     d[..3].copy_from_slice(&p.to_le_bytes()[..3])
                 }
@@ -120,7 +131,9 @@ impl Screen<'_> {
         if self.width * self.height != image.len() {
             return;
         }
-        if old.is_none() && self.format == Format::Bgr && self.step == 4 {
+        if old.is_none() && self.xrgb {
+            self.update_area(image, 0, 0, self.width, self.height);
+        } else if old.is_none() && self.format == Format::Bgr && self.step == 4 {
             for (src, row) in image
                 .chunks_exact(self.width)
                 .zip(self.buf.chunks_exact_mut(self.pitch))

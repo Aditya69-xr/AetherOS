@@ -117,6 +117,7 @@ impl Scene {
         self.key(m, "ctrl-shift-k", Key::ShiftCtrl(b'k'))?;
         self.check(m, &format!("{name}-cleared"))?;
         self.key(m, "esc", Key::Esc)?;
+        self.browser(m, name)?;
         self.key(m, "alt-1", Key::Alt(b'1'))?;
         for b in b"Aether" {
             let key = if *b == b'A' {
@@ -191,6 +192,55 @@ impl Scene {
             stats,
             desk: Desktop::new(dims.0 as i32, dims.1 as i32, stats),
         }
+    }
+    pub fn browser(&mut self, m: &mut Monitor, name: &str) -> Result<()> {
+        self.key(m, "alt-g", Key::Alt(b'g'))?;
+        self.key(m, "ctrl-l", Key::Ctrl(b'l'))?;
+        for b in b"aether://terminal" {
+            let key = match b {
+                b':' => "shift-semicolon".into(),
+                b'/' => "slash".into(),
+                _ => (*b as char).to_string(),
+            };
+            self.key(m, &key, Key::Text(*b))?;
+        }
+        self.key(m, "ret", Key::Enter)?;
+        self.check(m, &format!("{name}-gxsink"))?;
+        self.key(m, "ctrl-l", Key::Ctrl(b'l'))?;
+        for b in b"https://example.invalid" {
+            let key = match b {
+                b':' => "shift-semicolon".into(),
+                b'/' => "slash".into(),
+                b'.' => "dot".into(),
+                _ => (*b as char).to_string(),
+            };
+            self.key(m, &key, Key::Text(*b))?;
+        }
+        self.key(m, "ret", Key::Enter)?;
+        self.check(m, &format!("{name}-blocked"))?;
+        self.key(m, "alt-w", Key::Alt(b'w'))?;
+        Ok(())
+    }
+    pub fn reset_private(&mut self, m: &mut Monitor, name: &str) -> Result<()> {
+        self.key(m, "alt-t", Key::Alt(b't'))?;
+        for b in b"echo hello > /tmp/test" {
+            let key = match b {
+                b' ' => "spc".into(),
+                b'>' => "shift-dot".into(),
+                b'/' => "slash".into(),
+                _ => (*b as char).to_string(),
+            };
+            self.key(m, &key, Key::Text(*b))?;
+        }
+        self.key(m, "ret", Key::Enter)?;
+        self.key(m, "up", Key::Up)?;
+        self.check(m, &format!("{name}-private-terminal"))?;
+        self.key(m, "alt-p", Key::Alt(b'p'))?;
+        self.key(m, "ctrl-shift-x", Key::ShiftCtrl(b'x'))?;
+        self.check(m, &format!("{name}-confirm"))?;
+        self.key(m, "ret", Key::Enter)?;
+        self.check(m, &format!("{name}-reset"))?;
+        Ok(())
     }
     pub fn ram_note(&mut self, m: &mut Monitor, name: &str) -> Result<()> {
         self.key(m, "alt-n", Key::Alt(b'n'))?;
