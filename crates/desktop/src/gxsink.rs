@@ -221,7 +221,10 @@ impl Browser {
             Home => self.visit(0),
             Enter => {
                 if let Some(mut s) = self.edit.take() {
-                    if self.resolver.is_some() {
+                    if self.resolver == Some(LAB) && s == "lab" {
+                        s = LAB_URL.into();
+                    }
+                    if self.resolver.is_some() && self.resolver != Some(LAB) {
                         if let Some((_, url)) =
                             SITES.iter().find(|(name, _)| name.eq_ignore_ascii_case(&s))
                         {
@@ -238,7 +241,11 @@ impl Browser {
                     let id = route(&s);
                     if let Some(i) = id.filter(|&i| PAGES.get(i).is_some_and(|p| p.0 == s)) {
                         self.visit(i)
-                    } else if self.resolver.is_some() && id == Some(5) && reader::candidate(&s) {
+                    } else if match self.resolver {
+                        Some(LAB) => id == Some(6) && s == LAB_URL,
+                        Some(_) => id == Some(5) && reader::candidate(&s),
+                        None => false,
+                    } {
                         self.next = None;
                         self.previous = self.remote.take().filter(|p| p.serial.is_none());
                         self.remote = Some(reader::Page::begin(s));
@@ -312,6 +319,7 @@ impl Browser {
     }
     fn shortcuts(&self, r: Rect) -> bool {
         self.resolver.is_some()
+            && self.resolver != Some(LAB)
             && self.page == 0
             && self.remote.is_none()
             && !self.details
@@ -330,7 +338,9 @@ impl Browser {
         c.text(
             r.x + 135,
             r.y + 13,
-            if self.resolver.is_some() {
+            if self.resolver == Some(LAB) {
+                "NATIVE TCP    /    LAB"
+            } else if self.resolver.is_some() {
                 "HTTPS    /    TEXT READER"
             } else {
                 "OFFLINE     /     BUILT-IN PAGES"
@@ -414,7 +424,9 @@ impl Browser {
             (
                 "Navigation blocked",
                 [
-                    if self.resolver.is_some() {
+                    if self.resolver == Some(LAB) {
+                        "Only the lab peer and local guides are available."
+                    } else if self.resolver.is_some() {
                         "Use an HTTPS address without a query, port or login."
                     } else {
                         "Only the five local addresses in this window are available."
@@ -428,7 +440,9 @@ impl Browser {
                 "Page inspector",
                 [
                     "Source     Embedded text document",
-                    if self.resolver.is_some() {
+                    if self.resolver == Some(LAB) {
+                        "Network    VirtualBox internal switch only"
+                    } else if self.resolver.is_some() {
                         "Network    Windows HTTPS helper enabled"
                     } else {
                         "Network    No network interface in normal launches"
@@ -436,34 +450,40 @@ impl Browser {
                     "Access     No scripts, storage API, clipboard or device bridge",
                 ],
             )
-        } else {
-            if let Some(provider) = self.resolver {
-                match self.page {
-                    0 => (
-                        "Read the web",
-                        [
-                            "Ctrl + L    Type python, rust, example, youtube or an HTTPS address.",
-                            "Only public text pages load. No scripts, sign-ins or cookies.",
-                            if provider == "Google" {
-                                "Encrypted DNS via Google. Sites see your IP address."
-                            } else {
-                                "Encrypted DNS via Cloudflare. Sites see your IP address."
-                            },
-                        ],
-                    ),
-                    2 => (
-                        "Reader privacy",
-                        [
-                            "Each request goes through the Windows HTTPS helper.",
-                            "The DNS provider sees the domain. Websites see your IP.",
-                            "No automatic redirects or subrequests. Close to clear pages.",
-                        ],
-                    ),
-                    _ => (*title, *lines),
-                }
-            } else {
-                (*title, *lines)
+        } else if let Some(provider) = self.resolver {
+            match self.page {
+                0 | 2 if provider == LAB => (
+                    "Aether network lab",
+                    [
+                        "Press Ctrl + L, type lab and press Enter.",
+                        "Gxsink requests one text document from another Aether guest.",
+                        "Private switch only. No internet or encrypted transport.",
+                    ],
+                ),
+                0 => (
+                    "Read the web",
+                    [
+                        "Ctrl + L    Type python, rust, example, youtube or an HTTPS address.",
+                        "Only public text pages load. No scripts, sign-ins or cookies.",
+                        if provider == "Google" {
+                            "Encrypted DNS via Google. Sites see your IP address."
+                        } else {
+                            "Encrypted DNS via Cloudflare. Sites see your IP address."
+                        },
+                    ],
+                ),
+                2 => (
+                    "Reader privacy",
+                    [
+                        "Each request goes through the Windows HTTPS helper.",
+                        "The DNS provider sees the domain. Websites see your IP.",
+                        "No automatic redirects or subrequests. Close to clear pages.",
+                    ],
+                ),
+                _ => (*title, *lines),
             }
+        } else {
+            (*title, *lines)
         };
         c.text(x, y, title, TITLE, if self.blocked { GOLD } else { TEXT });
         y += 45;

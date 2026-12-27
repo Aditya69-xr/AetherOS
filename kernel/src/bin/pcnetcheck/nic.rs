@@ -21,16 +21,20 @@ struct Dma {
     base: *mut u8,
 }
 impl Dma {
-    // This boot target has no allocator. Reserve the sole DMA arena from
-    // unused, identity-independent RAM below 4 GiB for the entire boot.
-    fn new(info: &BootInfo) -> Self {
+    // Remove the DMA pages from the usable map before initializing any allocator.
+    fn new(info: &mut BootInfo) -> Self {
         let addr = info
             .memory_regions
-            .iter()
+            .iter_mut()
             .filter(|r| r.kind == MemoryRegionKind::Usable)
             .find_map(|r| {
-                let start = r.start.max(0x1000000).checked_next_multiple_of(4096)?;
-                (start.checked_add(SPACE as u64)? <= r.end.min(1 << 32)).then_some(start)
+                let start = r.start.max(0x100000).checked_next_multiple_of(4096)?;
+                let end = start.checked_add(SPACE.next_multiple_of(4096) as u64)?;
+                if end > r.end.min(1 << 32) {
+                    return None;
+                }
+                r.start = end;
+                Some(start)
             })
             .expect("DMA");
         let base = info
@@ -89,7 +93,7 @@ pub struct Nic {
     pub mac: [u8; 6],
 }
 impl Nic {
-    pub fn start(info: &BootInfo) -> Self {
+    pub fn start(info: &mut BootInfo) -> Self {
         let mut dma = Dma::new(info);
         // SAFETY: fixed PCI bus 0, slot 3, function 0 in our PIIX3 VM only.
         // Validate vendor, device, I/O BAR and fixture MAC before bus mastering.

@@ -8,7 +8,7 @@ pub mod input;
 mod paint;
 mod ramfs;
 mod reader;
-pub use reader::reader_payload;
+pub use reader::{reader_payload, LAB, LAB_URL};
 mod session;
 mod terminal;
 use terminal::Terminal;

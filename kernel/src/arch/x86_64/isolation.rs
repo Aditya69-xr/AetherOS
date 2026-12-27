@@ -156,7 +156,7 @@ pub fn route(
         for _ in 0..8 {
             match task.step() {
                 Ok(None) => continue,
-                Ok(Some(Exit::Code(id @ 1..=6))) => page = Some(id as usize - 1),
+                Ok(Some(Exit::Code(id @ 1..=7))) => page = Some(id as usize - 1),
                 _ => (),
             }
             break;

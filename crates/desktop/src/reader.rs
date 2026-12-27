@@ -1,6 +1,23 @@
 //! No remote markup, scripts, styles or escape codes enter the compositor.
 use super::*;
 
+pub const LAB: &str = "VirtualBox lab";
+pub const LAB_URL: &str = "aether://lab";
+
+fn lab_document(frame: &str) -> Option<(&str, &str)> {
+    let payload = reader_payload(frame.strip_prefix("GX-LAB/1 ")?)?;
+    let (title, body) = payload.split_once('|')?;
+    if title.is_empty()
+        || title.len() > 64
+        || body.is_empty()
+        || body.len() > 4800
+        || body.contains('|')
+    {
+        return None;
+    }
+    Some((title, body))
+}
+
 /// Validate framing before any response reaches a tab.
 pub fn reader_payload(data: &str) -> Option<&str> {
     let (size, text) = data.split_once(' ')?;
@@ -50,10 +67,16 @@ pub fn candidate(url: &str) -> bool {
 
 impl Page {
     pub fn begin(url: String) -> Self {
+        let title = if url == LAB_URL {
+            "Waiting for the second Aether guest..."
+        } else {
+            "Loading via HTTPS..."
+        }
+        .into();
         Self {
             url,
             serial: Some(0),
-            title: "Loading via HTTPS...".into(),
+            title,
             ..Self::default()
         }
     }
@@ -87,6 +110,16 @@ impl Page {
         })
     }
     pub fn receive(&mut self, data: &str) {
+        if self.url == LAB_URL {
+            let (title,text)=lab_document(data).unwrap_or(("Lab page unavailable","The peer did not provide a complete text document. No public connection was attempted."));
+            *self = Self {
+                url: LAB_URL.into(),
+                title: title.into(),
+                text: text.into(),
+                ..Self::default()
+            };
+            return;
+        }
         let url = core::mem::take(&mut self.url);
         *self=Self::parse(data).unwrap_or_else(||{
             let (title,text)=if data=="VIDEO_UNAVAILABLE" && matches!(url.as_str(),"https://www.youtube.com"|"https://www.youtube.com/"){
@@ -119,7 +152,11 @@ impl Page {
         let w = r.w - 212;
         let clip = c.clip;
         c.clip = clip.intersect(rect(x, y - 5, w, r.h - 110));
-        let host = self.url[8..].split('/').next().unwrap_or("");
+        let host = if resolver == LAB {
+            "Aether network lab"
+        } else {
+            self.url[8..].split('/').next().unwrap_or("")
+        };
         c.text(x, y, host, HEAD, MINT);
         let status = if self.serial.is_some() {
             "Pending"
@@ -131,21 +168,33 @@ impl Page {
         c.text(
             x,
             y + 29,
-            &format!("{status}    /    {resolver} DNS    /    Text only"),
+            &if resolver == LAB {
+                String::from("Private switch    /    Native TCP    /    Unencrypted test data")
+            } else {
+                format!("{status}    /    {resolver} DNS    /    Text only")
+            },
             BOLD,
             DIM,
         );
         if details {
-            for (i, s) in [
-                "HTTPS GET via Windows helper",
-                "No forms, scripts, images or cookies",
-                "Links require Enter before navigation",
-                "The site can see the host IP address.",
-                "Ctrl + I to return",
-            ]
-            .iter()
-            .enumerate()
-            {
+            let lines = if resolver == LAB {
+                [
+                    "VirtualBox internal switch",
+                    "Aether guest to Aether guest",
+                    "Only the fixed lab request is sent.",
+                    "No public route, DNS or TLS in this test.",
+                    "Ctrl + I to return",
+                ]
+            } else {
+                [
+                    "HTTPS GET via Windows helper",
+                    "No forms, scripts, images or cookies",
+                    "Links require Enter before navigation",
+                    "The site can see the host IP address.",
+                    "Ctrl + I to return",
+                ]
+            };
+            for (i, s) in lines.iter().enumerate() {
                 c.text(x, y + 65 + i as i32 * 23, s, BOLD, TEXT);
             }
             c.clip = clip;
@@ -197,11 +246,17 @@ impl Page {
         c.text(
             x,
             r.y + r.h - 29,
-            &format!(
-                "PgUp / PgDn   {} of {}     Links   1-6 then Enter",
-                self.offset + 1,
-                self.max.get() + 1
-            ),
+            &if resolver == LAB {
+                String::from(
+                    "Ctrl + L    lab    Enter to request again     /     Ctrl + I    Inspect",
+                )
+            } else {
+                format!(
+                    "PgUp / PgDn   {} of {}     Links   1-6 then Enter",
+                    self.offset + 1,
+                    self.max.get() + 1
+                )
+            },
             SMALL,
             DIM,
         );
@@ -231,4 +286,25 @@ fn untrusted_response_bounds() {
         let _ = Page::parse(&data);
     }
     assert!(Page::parse(&data).is_none())
+}
+
+#[test]
+fn lab_rejects_mixed_protocols_and_malformed_frames() {
+    for frame in [
+        "GX-LAB/1 4 A|B",
+        "GX-LAB/1 3 A|Bextra",
+        "GX-LAB/1 3 A|\n",
+        "GX-LAB/1 3 A||",
+        "GX-LAB/1 2 |B",
+        "TLSv1.3|Hello|Body",
+    ] {
+        assert!(lab_document(frame).is_none());
+    }
+    let mut seed = 777u32;
+    let mut fuzz = String::new();
+    for _ in 0..512 {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        fuzz.push((seed >> 24) as u8 as char);
+        let _ = lab_document(&format!("GX-LAB/1 {} {fuzz}", fuzz.len()));
+    }
 }

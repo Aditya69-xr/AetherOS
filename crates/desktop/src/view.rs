@@ -309,7 +309,9 @@ impl Desktop {
                 ]
             } else {
                 [
-                    if self.resolver.is_some() {
+                    if self.resolver == Some(LAB) {
+                        "Local TCP lab. Test traffic is recorded."
+                    } else if self.resolver.is_some() {
                         "HTTPS reader via Windows. Sites see your IP."
                     } else {
                         "Closing the VM discards these notes."

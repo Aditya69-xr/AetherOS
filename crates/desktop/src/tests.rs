@@ -608,3 +608,41 @@ fn cached_drags_are_pixel_exact() {
         }
     }
 }
+
+#[test]
+fn lab_only_accepts_explicit_routed_local_request() {
+    use Key::*;
+    let mut d = Desktop::new(1280, 720, Stats::default());
+    d.enable_reader(LAB);
+    for (address, decision) in [("example.com", Some(5)), ("lab", None), ("lab", Some(6))] {
+        d.key(Ctrl(b'l'));
+        for b in address.bytes() {
+            d.key(Text(b));
+        }
+        assert!(d.take_request().is_none());
+        d.key_with_router(Enter, |url| {
+            if address == "lab" {
+                assert_eq!(url, LAB_URL);
+            }
+            decision
+        });
+        if decision != Some(6) {
+            assert!(d.take_request().is_none());
+        }
+    }
+    let (id, url) = d.take_request().unwrap();
+    assert_eq!(url, LAB_URL);
+    assert!(d.take_request().is_none());
+    d.receive_page(id, "GX-LAB/1 9 Peer|Text");
+    let page = d.browser.as_ref().unwrap().remote.as_ref().unwrap();
+    assert_eq!(page.title, "Peer");
+    assert!(page.tls.is_empty() && page.links.is_empty());
+    d.key(Alt(b'w'));
+    d.enable_reader("Google");
+    d.key(Ctrl(b'l'));
+    for b in LAB_URL.bytes() {
+        d.key(Text(b));
+    }
+    d.key_with_router(Enter, |_| Some(6));
+    assert!(d.take_request().is_none());
+}

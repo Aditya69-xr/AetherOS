@@ -27,6 +27,7 @@ extern "C" fn _start(data: *const u8, len: usize) -> ! {
         b"aether://privacy" => 3,
         b"aether://kernel" => 4,
         b"aether://keys" => 5,
+        b"aether://lab" => 7,
         s if s.starts_with(b"https://") => 6,
         _ => 0,
     };

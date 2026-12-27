@@ -50,6 +50,9 @@ fn boot(info: &'static mut BootInfo) -> ! {
     log("BOOT");
     let mut dev = nic::Nic::start(info);
     let server = dev.mac == SERVER;
+    if cfg!(feature = "native-reader") && !server {
+        fail("SERVER_ONLY")
+    }
     let cfg = Config::new(EthernetAddress(dev.mac).into());
     let mut iface = Interface::new(cfg, &mut dev, Instant::ZERO);
     let ip = Ipv4Address::new(10, 0, 2, if server { 2 } else { 15 });
@@ -76,8 +79,17 @@ fn boot(info: &'static mut BootInfo) -> ! {
     log("READY");
     let mut sent = 0;
     let mut got = 0;
-    const REQUEST: &[u8] = b"AETHER/1";
-    const TOTAL: usize = 32768;
+    const REQUEST: &[u8] = if cfg!(feature = "native-reader") {
+        b"GET aether://lab\n"
+    } else {
+        b"AETHER/1"
+    };
+    const DOCUMENT: &[u8] = b"GX-LAB/1 271 Hello from the second Aether guest|This document crossed a VirtualBox internal switch. Gxsink opened a TCP connection through the PCnet driver and requested this page from an independent Aether server. No Windows web helper was used. This lab carries synthetic text only.";
+    const TOTAL: usize = if cfg!(feature = "native-reader") {
+        DOCUMENT.len()
+    } else {
+        32768
+    };
     let mut block = [0; 1024];
     // Synthetic clock and fixed seed for isolated fixtures only. The host
     // watchdog bounds runtime even when no peer ever comes up.
@@ -100,8 +112,12 @@ fn boot(info: &'static mut BootInfo) -> ! {
         }
         if server && got == REQUEST.len() && sent < TOTAL && sock.can_send() {
             let n = (TOTAL - sent).min(block.len());
-            for (i, b) in block[..n].iter_mut().enumerate() {
-                *b = ((sent + i) % 251) as u8
+            if cfg!(feature = "native-reader") {
+                block[..n].copy_from_slice(&DOCUMENT[sent..sent + n]);
+            } else {
+                for (i, b) in block[..n].iter_mut().enumerate() {
+                    *b = ((sent + i) % 251) as u8
+                }
             }
             sent += sock.send_slice(&block[..n]).unwrap();
             if sent == TOTAL {
@@ -123,7 +139,19 @@ fn boot(info: &'static mut BootInfo) -> ! {
                 &mut dev,
                 &mut sockets,
             );
-            fail("SERVED")
+            if cfg!(feature = "native-reader") {
+                // The peer uses a fresh port for each connection. The final
+                // ACK has already been sent, so reuse this lab listener.
+                let sock = sockets.get_mut::<tcp::Socket>(handle);
+                sock.abort();
+                sock.listen(8043).unwrap();
+                sent = 0;
+                got = 0;
+                log("SERVED");
+                continue;
+            } else {
+                fail("SERVED")
+            }
         }
         if !server && sent == REQUEST.len() && got == TOTAL && sock.state() == tcp::State::Closed {
             fail("TCP_OK")

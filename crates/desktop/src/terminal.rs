@@ -496,7 +496,9 @@ impl Desktop {
             "privacy" => {
                 p.push(
                     if private {
-                        if self.resolver.is_some() {
+                        if self.resolver == Some(LAB) {
+                            "Local TCP lab. Test traffic is recorded."
+                        } else if self.resolver.is_some() {
                             "RAM only. HTTPS reader available via Windows."
                         } else {
                             "RAM only. Recall off. Only latest output retained."

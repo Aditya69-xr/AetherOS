@@ -5,6 +5,15 @@
 
 extern crate alloc;
 mod arch;
+#[cfg(feature = "native-reader")]
+mod native_reader;
+#[cfg(feature = "native-reader")]
+#[path = "bin/pcnetcheck/nic.rs"]
+mod nic;
+#[cfg(feature = "native-reader")]
+const CLIENT: [u8; 6] = [0x52, 0x54, 0, 0x12, 0x34, 0x56];
+#[cfg(feature = "native-reader")]
+const SERVER: [u8; 6] = [0x52, 0x55, 10, 0, 2, 2];
 use arch::x86_64::{devices, memory};
 use arch::x86_64::{halt, start, Serial};
 use bootloader_api::{entry_point, info::PixelFormat, BootInfo};
@@ -37,6 +46,8 @@ fn boot(info: &'static mut BootInfo) -> ! {
     if Serial.write_str("BOOT_ENTRY\nSERIAL_OK\n").is_err() {
         fail("serial timeout");
     }
+    #[cfg(feature = "native-reader")]
+    let adapter = nic::Nic::start(info);
     let Some(fb) = info.framebuffer.as_mut() else {
         fail("no framebuffer")
     };
@@ -122,6 +133,17 @@ fn boot(info: &'static mut BootInfo) -> ! {
                 None
             }
         };
+    #[cfg(feature = "native-reader")]
+    let mut net = {
+        if notebook.is_some()
+            || adapter.mac != CLIENT
+            || arch::x86_64::display::resolver().is_some()
+        {
+            fail("invalid lab profile")
+        }
+        desk.enable_reader(desktop::LAB);
+        native_reader::Reader::new(adapter)
+    };
     let mut channel = None;
     if let Some(resolver) = arch::x86_64::display::resolver() {
         if notebook.is_some() {
@@ -130,7 +152,7 @@ fn boot(info: &'static mut BootInfo) -> ! {
         channel =
             Some(arch::x86_64::reader::Channel::open().unwrap_or_else(|| fail("reader channel")));
         desk.enable_reader(resolver)
-    } else if notebook.is_none() {
+    } else if notebook.is_none() && !cfg!(feature = "native-reader") {
         if let Some((ch, resolver)) = arch::x86_64::reader::Channel::virtualbox() {
             channel = Some(ch);
             desk.enable_reader(resolver);
@@ -177,6 +199,8 @@ fn boot(info: &'static mut BootInfo) -> ! {
         if let Some(reader) = channel.as_mut() {
             reader.poll(&mut desk)
         }
+        #[cfg(feature = "native-reader")]
+        net.poll(&mut desk);
         let next = desk.pointer();
         let current = stats();
         if current.seconds >= sync {
