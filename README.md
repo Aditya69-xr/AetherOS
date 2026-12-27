@@ -63,7 +63,7 @@ Run **Run-Reader.cmd** for Cloudflare encrypted DNS or `Run-Reader.cmd google` f
 
 Only short public HTTPS addresses without query strings, credentials or ports work. Reader shows limited ASCII text and six links. Redirects, forms, downloads, images and JavaScript are unsupported. Websites see the host IP. Use public documents only. See [scope and risks](docs/release-06.md).
 
-Reader requires local .tools QEMU, Windows Python 3.14 and the certifi 2026.10.23 CA file in that interpreter's purelib. The helper checks the file digest and fails closed on a mismatch. For a fresh install, use a dedicated Python environment with that package. Never bypass verification. Offline launchers need no Python.
+Run-Reader.cmd and the QEMU transport tests require local .tools QEMU from setup.ps1. The VirtualBox Reader uses Oracle VirtualBox instead. Both Readers require Windows Python 3.14 and the certifi 2026.10.23 CA file in that interpreter's purelib. The helper checks the file digest and fails closed on a mismatch. For a fresh install, use a dedicated Python environment with that package. Never bypass verification. Offline launchers need no Python.
 
 In Terminal try `ls /system` and `cat /system/guide.txt`.
 
