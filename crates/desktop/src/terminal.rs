@@ -4,7 +4,7 @@ use super::*;
 use alloc::{collections::VecDeque, vec};
 const COMMANDS: &[&str] = &[
     "help", "ls", "pwd", "cat", "wc", "echo", "fetch", "mem", "uptime", "clear", "forget",
-    "privacy", "notes", "files", "settings", "study", "build", "focus", "split", "newtab",
+    "privacy", "net", "notes", "files", "settings", "study", "build", "focus", "split", "newtab",
     "gxsink", "dir", "type", "touch", "rm", "del", "uname", "ls /tmp", "ls /home", "calc",
 ];
 const LIMIT: usize = 256;
@@ -387,7 +387,7 @@ impl Desktop {
             "help" => {
                 p.push("ls  pwd  cat  wc  echo  fetch  mem  uptime".into(), LILAC);
                 p.push("study  build  focus  notes  files  settings".into(), TEXT);
-                p.push("split  newtab  clear  privacy  forget  gxsink".into(), TEXT);
+                p.push("split  newtab  net  privacy  forget  gxsink".into(), TEXT);
                 p.push(
                     "dir /tmp   echo hi > /tmp/demo   type /tmp/demo".into(),
                     TEXT,
@@ -493,11 +493,24 @@ impl Desktop {
                 p.scroll = 0;
                 p.quiet = true
             }
+            "net" => match self.resolver {
+                Some(r) if reader::native(r) => {
+                    p.push("Aether IPv4 TCP / PCnet / TLS 1.3".into(), MINT);
+                    p.push(format!("{r} DNS over HTTPS"), TEXT);
+                    p.push(format!("Reader status  {}", self.net_state), TEXT);
+                    p.push("RAM only / no host browser helper".into(), DIM);
+                }
+                Some(LAB) => p.push("Private TCP lab only. No public route.".into(), GOLD),
+                Some(r) => p.push(format!("Windows Reader helper / {r} DNS"), GOLD),
+                None => p.push("Offline. No public route.".into(), TEXT),
+            },
             "privacy" => {
                 p.push(
                     if private {
                         if self.resolver == Some(LAB) {
                             "Local TCP lab. Test traffic is recorded."
+                        } else if self.resolver.is_some_and(reader::native) {
+                            "Native HTTPS. Sites see your public IP."
                         } else if self.resolver.is_some() {
                             "RAM only. HTTPS reader available via Windows."
                         } else {

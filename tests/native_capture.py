@@ -1,0 +1,80 @@
+"""Offline independent validation of the native Reader test's VM capture."""
+import ipaddress
+from pathlib import Path
+import struct
+import sys
+
+CLIENT = bytes.fromhex("525400123456")
+GUEST = bytes([10, 0, 2, 15])
+GATEWAY = bytes([10, 0, 2, 2])
+RESOLVER = bytes([1, 1, 1, 1])
+
+
+def packets(raw):
+    assert raw[:4] == bytes.fromhex("d4c3b2a1") and raw[20:24] == b"\x01\0\0\0"
+    i = 24
+    while i < len(raw):
+        n, total = struct.unpack_from("<II", raw, i + 8)
+        packet = raw[i+16:i+16+n]
+        i += 16 + n
+        if i == 44 and n == 4 and total == 60 and packet == bytes(4):
+            continue
+        assert 54 <= n == len(packet) == total <= 1514
+        yield packet
+
+
+def verify(raw, expired=False, google=False):
+    if not __debug__:
+        raise RuntimeError("assertions required")
+    resolver=b"dns.google" if google else b"cloudflare-dns.com"
+    address=bytes([8,8,8,8]) if google else RESOLVER
+    expected = [resolver]
+    if not expired:
+        expected.extend([b"example.com", resolver, b"www.youtube.com"])
+    connections = {}
+    frames = 0
+    for packet in packets(raw):
+        frames += 1
+        source = packet[6:12] == CLIENT
+        assert source or packet[:6] == CLIENT
+        if packet[12:14] == b"\x08\x06":
+            assert packet[14:20] == bytes.fromhex("000108000604")
+            assert packet[20:22] == (b"\0\1" if source else b"\0\2")
+            assert packet[28:32] == (GUEST if source else GATEWAY)
+            assert packet[38:42] == (GATEWAY if source else GUEST)
+            continue
+        assert packet[12:14] == b"\x08\x00"
+        ip = packet[14:]
+        assert ip[0] == 69 and ip[9] == 6 and not int.from_bytes(ip[6:8], "big") & 0x3fff
+        n = int.from_bytes(ip[2:4], "big")
+        assert 40 <= n <= len(ip)
+        tcp = ip[20:n]
+        sport, dport = struct.unpack_from(">HH", tcp)
+        local, remote, port, service = ((ip[12:16], ip[16:20], sport, dport) if source else
+                                        (ip[16:20], ip[12:16], dport, sport))
+        assert local == GUEST and port >= 49152 and service == 443
+        key = (port, remote)
+        if key not in connections:
+            assert source and tcp[13] == 2 and len(connections) < len(expected)
+            if len(connections) % 2 == 0:
+                assert remote == address
+            else:
+                addr = ipaddress.IPv4Address(remote)
+                assert addr.is_global and not addr.is_multicast and remote != address
+            connections[key] = bytearray()
+        offset = (tcp[12] >> 4) * 4
+        assert 20 <= offset <= len(tcp)
+        if source:
+            connections[key].extend(tcp[offset:])
+    assert len(connections) == len(expected)
+    for name, payload in zip(expected, connections.values()):
+        assert payload.startswith(b"\x16\x03")
+        size = int.from_bytes(payload[3:5], "big")
+        hello = payload[5:5+size]
+        assert hello[0] == 1 and b"\x00" + len(name).to_bytes(2, "big") + name in hello
+        assert all(value not in payload for value in (b"GET ", b"/dns-query?", b"jNQXAC9IVRw"))
+    print("PASS", frames, "VM frames,", len(connections), "expected TLS flows, no other connections")
+
+
+if __name__ == "__main__":
+    verify(Path(sys.argv[1]).read_bytes(), "--expired" in sys.argv, "--google" in sys.argv)

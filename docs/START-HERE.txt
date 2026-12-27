@@ -1,0 +1,26 @@
+Aether Native   /   M11 development preview
+
+Extract this ZIP to a writable folder. Open the .vbox file in Oracle
+VirtualBox 7 and start the machine. Keep boot.vdi beside the .vbox file.
+The VM uses 4096 MiB of guest memory, one virtual CPU and EFI64. The
+host needs additional memory. The guest expects a PCnet-FAST III adapter
+on the default VirtualBox NAT network and a CPU exposing RDRAND.
+
+Press Ctrl + L, type example.com and press Enter for an HTTPS text page.
+Try yt jNQXAC9IVRw to request a YouTube title and channel. No playback.
+Use Ctrl + I for connection details. Ctrl + D on a single start tab
+switches Cloudflare and Google encrypted DNS before opening a page.
+Press Alt + W to close the browser. Alt + T opens Terminal. Enter net
+to see the network profile and connection status without sending traffic.
+Right Ctrl releases input on the tested Windows setup.
+
+Aether implements guest networking itself. No host reader, Python service
+or serial bridge is required. VirtualBox provides virtual hardware and NAT.
+The network stack and TLS remain privileged. The TLS provider is a prerelease.
+Only use public test data. No passwords, personal files or sensitive browsing.
+Sites see your public IP and the resolver sees requested domain names.
+VirtualBox can retain logs and saved memory on the host. Choose Power Off
+instead of Save State. Notes and session data are temporary.
+
+This disk is designed for the supplied virtual machine only. Physical boot,
+disk installation, independent hardware review and Secure Boot are pending.

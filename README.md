@@ -1,13 +1,17 @@
 # Aether OS 0.8.0 · Developer desktop preview
 
+**Native internet preview** · Open **Run-Aether-Independent.cmd** for the UEFI build or **Run-VirtualBox-Native-Internet.cmd** for BIOS. Both use the guest PCnet driver, TCP, DNS over HTTPS and TLS 1.3. Neither requires a host browsing helper. The separate portable VM opens directly in VirtualBox. Try Ctrl + L then **example.org**. Read [native setup, verification and limitations](docs/native-internet.md) before use. This is a text reader with an experimental TLS provider. Keep sensitive information out of this preview.
+
 See [M9 backend and M10 UEFI preview](docs/m10-progress.md) for test results, isolation boundaries and the hardware checklist.
 
-The [Gxsink native lab](docs/native-reader.md) runs a 4 GiB desktop and a separate 256 MiB Aether server on a private VirtualBox network. Run **Run-VirtualBox-Native-Lab.cmd**, press Ctrl+L, type **lab**, then press Enter. This test transfers a fixed text page. Public HTTPS still uses Run-VirtualBox-Reader.cmd and its Windows helper. Each new build gets an empty Workspace. Earlier Workspace VMs keep their files.
+The [Gxsink native lab](docs/native-reader.md) runs a 4 GiB desktop and a separate 256 MiB Aether server on a private VirtualBox network. Run **Run-VirtualBox-Native-Lab.cmd**, press Ctrl+L, type **lab**, then press Enter. This test transfers a fixed text page. The lab only handles private test traffic. The legacy Run-VirtualBox-Reader.cmd uses the Windows helper. Each new build gets an empty Workspace. Earlier Workspace VMs keep their files.
 
-Choose one Windows launcher. RAM-only launchers discard notes and layout on power-off. Do not save VM state for private sessions. Only Reader connects to websites, through a Windows helper.
+Choose one Windows launcher. RAM-only launchers discard notes and layout on power-off. Do not save VM state for private sessions. Public connections require one of the native internet or legacy Reader profiles.
 
 | Launcher | Display | Guest memory | Storage |
 | --- | --- | --- | --- |
+| **Run-Aether-Independent.cmd** | 1280×800 | 4 GiB | EFI64 native HTTPS, RAM only |
+| **Run-VirtualBox-Native-Internet.cmd** | 1280×720 | 4 GiB | BIOS native HTTPS, RAM only |
 | **Run-VirtualBox.cmd** | 1280×720 | 4 GiB | Oracle VirtualBox, RAM only, offline |
 | **Run-VirtualBox-UEFI.cmd** | 1280×800 tested | 4 GiB | EFI64, RAM only, offline |
 | **Run-VirtualBox-Reader.cmd** | 1280×720 | 4 GiB | Gxsink text via Windows helper |
@@ -52,7 +56,7 @@ The Aether splash gives way to a working desktop in QEMU. Click inside the guest
 | Terminal | `help`, `fetch`, `mem`, `uptime`, `echo hello`, `clear`, `notes`, `files`, `settings`, `study`, `build`, `focus`. Up and Down recall commands in the persistent launcher. Tab completes a partial command. |
 | Settings | 1–3 select wallpapers. Click pointer speed to switch between 1× and 2×. Ctrl + S saves the layout. |
 
-### Gxsink Reader (experimental)
+### Legacy Windows-assisted Gxsink Reader
 
 Type python, rust, example or youtube in the address bar. A shortcut tile previews the destination. Press Enter to request it. Reader supports up to four temporary tabs. Ctrl + T creates one, Ctrl + Tab switches and Ctrl + W closes the current tab. Alt + W discards every tab. Alt + B and Alt + F move back and forward one web document.
 

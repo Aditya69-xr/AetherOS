@@ -8,7 +8,7 @@ pub mod input;
 mod paint;
 mod ramfs;
 mod reader;
-pub use reader::{reader_payload, LAB, LAB_URL};
+pub use reader::{reader_payload, LAB, LAB_URL, NATIVE};
 mod session;
 mod terminal;
 use terminal::Terminal;
@@ -157,6 +157,7 @@ pub struct Desktop {
     buttons: u8,
     drag: Option<Drag>,
     resolver: Option<&'static str>,
+    net_state: &'static str,
     rtc: Option<u64>,
     sync_at: u64,
     date_open: bool,
@@ -204,6 +205,7 @@ impl Desktop {
             buttons: 0,
             drag: None,
             resolver: None,
+            net_state: "Idle",
             sync_at: 0,
             rtc: Some(20000101 * 100000),
             date_open: false,
@@ -448,6 +450,21 @@ impl Desktop {
             self.browse()
         }
     }
+    pub fn network_status(&mut self, status: &'static str) {
+        // Only fixed diagnostic labels. No addresses, input or page contents.
+        self.net_state = status;
+    }
+    pub fn google_doh(&self) -> bool {
+        self.resolver == Some(reader::GOOGLE)
+    }
+    pub fn awaiting(&self, id: u32) -> bool {
+        id != 0
+            && self
+                .browser
+                .iter()
+                .chain(self.tabs.iter())
+                .any(|b| b.remote.as_ref().is_some_and(|p| p.serial == Some(id)))
+    }
     pub fn take_request(&mut self) -> Option<(u32, String)> {
         self.resolver?;
         let p = self.browser.as_mut()?.remote.as_mut()?;
@@ -536,6 +553,7 @@ impl Desktop {
             }
             if self.reset_armed && k == Enter && !self.spaces[0].note.persistent {
                 self.clear_sessions();
+                self.net_state = "Idle";
                 self.scratch = Default::default();
                 self.spaces = core::array::from_fn(|i| Workspace::new(self.w, self.h, i));
                 self.space = usize::from(self.w >= 1080);
@@ -554,6 +572,21 @@ impl Desktop {
             return;
         }
         if let Some(browser) = self.browser.as_mut() {
+            // Switch only on an idle, single start tab. Recreate its state
+            // so a previous response cannot acquire the new provider label.
+            if k == Ctrl(b'd')
+                && self.resolver.is_some_and(reader::native)
+                && self.tabs.is_empty()
+                && browser.can_switch_dns()
+            {
+                self.resolver = Some(if self.google_doh() {
+                    reader::NATIVE
+                } else {
+                    reader::GOOGLE
+                });
+                self.browse();
+                return;
+            }
             if self.resolver.is_some() && matches!(k, Ctrl(b't' | b'w' | b'\t')) {
                 match k {
                     Ctrl(b't') if self.tabs.len() < 3 => {

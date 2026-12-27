@@ -1,4 +1,4 @@
-//! Offline guides and an explicitly enabled host-assisted text reader.
+//! Offline guides, native HTTPS and the separate legacy helper profile.
 use super::*;
 
 const PAGES: [(&str, &str, [&str; 3]); 5] = [
@@ -8,7 +8,7 @@ const PAGES: [(&str, &str, [&str; 3]); 5] = [
         [
             "Explore the offline Aether guides.",
             "Choose a page on the left or press Ctrl + L to enter its address.",
-            "Use Run-Reader on Windows for HTTPS text browsing.",
+            "Use the native internet image for HTTPS text browsing.",
         ],
     ),
     (
@@ -52,6 +52,15 @@ const PAGES: [(&str, &str, [&str; 3]); 5] = [
 pub(super) fn button(w: i32) -> Rect {
     rect((w - 435 + 400) / 2 - 55, 7, 110, 36)
 }
+const NATIVE_SITES: [(&str, &str); 4] = [
+    ("Example", "https://example.com"),
+    (
+        "YouTube sample",
+        "https://www.youtube.com/embed/jNQXAC9IVRw",
+    ),
+    ("Example.org", "https://example.org"),
+    ("Example.net", "https://example.net"),
+];
 const SITES: [(&str, &str); 4] = [
     ("Python", "https://www.python.org"),
     ("Rust", "https://doc.rust-lang.org/book/"),
@@ -122,6 +131,18 @@ fn video_id(address: &str) -> Option<&str> {
 }
 
 impl Browser {
+    pub fn can_switch_dns(&self) -> bool {
+        self.page == 0 && self.remote.is_none() && self.edit.is_none()
+    }
+
+    fn sites(&self) -> &'static [(&'static str, &'static str)] {
+        if self.resolver.is_some_and(reader::native) {
+            &NATIVE_SITES
+        } else {
+            &SITES
+        }
+    }
+
     pub fn new(resolver: Option<&'static str>) -> Self {
         Self {
             resolver,
@@ -243,8 +264,10 @@ impl Browser {
                         s = LAB_URL.into();
                     }
                     if self.resolver.is_some() && self.resolver != Some(LAB) {
-                        if let Some((_, url)) =
-                            SITES.iter().find(|(name, _)| name.eq_ignore_ascii_case(&s))
+                        if let Some((_, url)) = self
+                            .sites()
+                            .iter()
+                            .find(|(name, _)| name.eq_ignore_ascii_case(&s))
                         {
                             s = String::from(*url)
                         }
@@ -260,6 +283,11 @@ impl Browser {
                         if let Some(video) = video_id(&s) {
                             s = format!("https://www.youtube.com/embed/{video}");
                         }
+                    }
+                    if self.resolver.is_some_and(reader::native)
+                        && s.eq_ignore_ascii_case("youtube")
+                    {
+                        s = NATIVE_SITES[1].1.into();
                     }
                     let id = route(&s);
                     if let Some(i) = id.filter(|&i| PAGES.get(i).is_some_and(|p| p.0 == s)) {
@@ -302,7 +330,7 @@ impl Browser {
     pub fn click(&mut self, w: i32, h: i32, x: i32, y: i32) -> bool {
         let r = window(w, h);
         if self.shortcuts(r) {
-            for (i, (_, url)) in SITES.iter().enumerate() {
+            for (i, (_, url)) in self.sites().iter().enumerate() {
                 if shortcut(r, i).contains(x, y) {
                     self.edit = Some(String::from(*url));
                     return true;
@@ -363,6 +391,8 @@ impl Browser {
             r.y + 13,
             if self.resolver == Some(LAB) {
                 "NATIVE TCP    /    LAB"
+            } else if self.resolver.is_some_and(reader::native) {
+                "NATIVE HTTPS    /    PREVIEW"
             } else if self.resolver.is_some() {
                 "HTTPS    /    TEXT READER"
             } else {
@@ -465,6 +495,8 @@ impl Browser {
                     "Source     Embedded text document",
                     if self.resolver == Some(LAB) {
                         "Network    VirtualBox internal switch only"
+                    } else if self.resolver.is_some_and(reader::native) {
+                        "Network    Aether TCP and TLS 1.3"
                     } else if self.resolver.is_some() {
                         "Network    Windows HTTPS helper enabled"
                     } else {
@@ -475,6 +507,26 @@ impl Browser {
             )
         } else if let Some(provider) = self.resolver {
             match self.page {
+                0 if reader::native(provider) => (
+                    "Native HTTPS",
+                    [
+                        "Ctrl + L    Enter a public HTTPS address or yt VIDEO_ID.",
+                        "Small text pages and video titles only. No scripts or playback.",
+                        if provider == reader::GOOGLE {
+                            "Google DoH    /    Ctrl + D to switch DNS. Avoid sensitive data."
+                        } else {
+                            "Cloudflare DoH    /    Ctrl + D to switch DNS. Avoid sensitive data."
+                        },
+                    ],
+                ),
+                2 if reader::native(provider) => (
+                    "Native network privacy",
+                    [
+                        "Aether handles TCP, encrypted DNS and TLS inside this guest.",
+                        "The resolver sees domain names. Sites can see your public IP.",
+                        "No cookies, automatic redirects or Windows browser helper.",
+                    ],
+                ),
                 0 | 2 if provider == LAB => (
                     "Aether network lab",
                     [
@@ -527,7 +579,7 @@ impl Browser {
             y += 30
         }
         if self.shortcuts(r) {
-            for (i, (name, _)) in SITES.iter().enumerate() {
+            for (i, (name, _)) in self.sites().iter().enumerate() {
                 let b = shortcut(r, i);
                 c.round(b, 6, PANEL);
                 c.text(b.x + 16, b.y + 12, name, BOLD, TEXT);

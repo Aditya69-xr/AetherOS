@@ -170,6 +170,8 @@ pub(super) struct Space {
     pub ip: u64,
     pub stack: u64,
     pub input: u64,
+    #[cfg(feature = "internet")]
+    pub output: Option<PhysFrame>,
     pages: alloc::vec::Vec<aether_memory::PhysicalFrame>,
 }
 
@@ -196,8 +198,16 @@ impl Memory {
         image: &[u8],
         input: &[u8],
     ) -> Result<Space, &'static str> {
-        let program = aether_memory::elf::text(image).ok_or("invalid worker ELF")?;
-        if slot >= 16 || input.len() > 5820 {
+        let parser = cfg!(feature = "internet") && slot == 16;
+        let program = if parser {
+            aether_memory::elf::parser_text(image)
+        } else {
+            aether_memory::elf::text(image)
+        }
+        .ok_or("invalid worker ELF")?;
+        if (!parser && (slot >= 16 || input.len() > 5820))
+            || (parser && !(1..=32769).contains(&input.len()))
+        {
             return Err("task limit");
         }
         let mut owned = Owned {
@@ -208,21 +218,12 @@ impl Memory {
         let direct = |f: PhysFrame| VirtAddr::new(offset) + f.start_address().as_u64();
         let mut fresh = || owned.allocate_frame().ok_or("task allocation");
         let root = fresh()?;
-        let code = fresh()?;
-        let data = fresh()?;
 
         // SAFETY: fresh exclusive frames via loader direct map. Single CPU,
         // interrupts disabled, no mutable reference to the current root.
         let entries = unsafe {
             let dst = direct(root).as_mut_ptr::<PageTable>();
             core::ptr::copy_nonoverlapping(direct(Cr3::read().0).as_ptr::<PageTable>(), dst, 1);
-            let buf = direct(code).as_mut_ptr::<u8>();
-            buf.write_bytes(0xcc, PAGE as usize);
-            core::ptr::copy_nonoverlapping(program.as_ptr(), buf, program.len());
-            direct(data)
-                .as_mut_ptr::<u8>()
-                .write_bytes(0, PAGE as usize);
-
             &mut *dst
         };
         if !entries[64usize].is_unused() {
@@ -234,26 +235,47 @@ impl Memory {
         // SAFETY: only populate a previously empty subtree in this private root.
         let mut table = unsafe { OffsetPageTable::new(entries, VirtAddr::new(offset)) };
         let ip = aether_memory::elf::ENTRY;
-        let stack = ip + slot * 0x10000 + 3 * PAGE;
+        let stack = if parser {
+            ip + 0x180000
+        } else {
+            ip + slot * 0x10000 + 3 * PAGE
+        };
         let user = Flags::PRESENT | Flags::USER_ACCESSIBLE;
-        for (addr, frame, flags) in [
-            (ip, code, user),
-            (
-                stack - PAGE,
-                data,
-                user | Flags::WRITABLE | Flags::NO_EXECUTE,
-            ),
-        ] {
+        let mut map = |addr, flags, content: &[u8], fill| -> Result<PhysFrame, &'static str> {
+            let frame = owned.allocate_frame().ok_or("worker frame")?;
             let page = Page::<Size4KiB>::containing_address(VirtAddr::new(addr));
-            // SAFETY: inactive address space, freshly initialized frames,
-            // guard page between code and stack remains absent.
-            unsafe { table.map_to(page, frame, flags, &mut owned) }
-                .map_err(|_| "task mapping")?
-                .ignore();
+            if content.len() > PAGE as usize {
+                return Err("worker page");
+            }
+            // SAFETY: fresh frame in the inactive private subtree, zeroed or
+            // padded with traps before user code can run.
+            unsafe {
+                let dst = direct(frame).as_mut_ptr::<u8>();
+                dst.write_bytes(fill, PAGE as usize);
+                core::ptr::copy_nonoverlapping(content.as_ptr(), dst, content.len());
+                table
+                    .map_to(page, frame, flags, &mut owned)
+                    .map_err(|_| "task mapping")?
+                    .ignore();
+            }
+            Ok(frame)
+        };
+        for (i, chunk) in program.chunks(PAGE as usize).enumerate() {
+            map(ip + i as u64 * PAGE, user, chunk, 0xcc)?;
         }
-        // Keep a guard page above the stack. Map user input separately,
-        // read-only and non-executable. A failed map releases every frame.
-        let input_base = stack + PAGE;
+        let rw = user | Flags::WRITABLE | Flags::NO_EXECUTE;
+        for i in 1..=if parser { 64 } else { 1 } {
+            map(stack - i * PAGE, rw, &[], 0)?;
+        }
+        // Keep the guard page above the stack. A parser can return bytes
+        // only through this one separate, kernel-owned, non-executable page.
+        #[cfg(feature = "internet")]
+        let output = if parser {
+            Some(map(stack + PAGE, rw, &[], 0)?)
+        } else {
+            None
+        };
+        let input_base = stack + if parser { 2 * PAGE } else { PAGE };
         for (index, chunk) in input.chunks(PAGE as usize).enumerate() {
             let frame = owned.allocate_frame().ok_or("input frame")?;
             let page = Page::<Size4KiB>::containing_address(VirtAddr::new(
@@ -273,6 +295,8 @@ impl Memory {
         }
         Ok(Space {
             input: input_base,
+            #[cfg(feature = "internet")]
+            output,
             root,
             ip,
             stack,

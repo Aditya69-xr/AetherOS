@@ -157,6 +157,23 @@ pub fn document(
         == Some(Exit::Code(if lab { 2 } else { 1 }))
 }
 
+#[cfg(feature = "internet")]
+pub fn parse_web(
+    memory: &mut Memory,
+    offset: u64,
+    selectors: (u16, u16),
+    input: &[u8],
+    out: &mut [u8; 4096],
+) -> Option<usize> {
+    const PARSER: &[u8] = include_bytes!(env!("AETHER_PARSER"));
+    let Some(Exit::Code(code @ 1..=4097)) =
+        run_worker(memory, offset, selectors, 17, PARSER, input, Some(out))
+    else {
+        return None;
+    };
+    Some(code as usize - 1)
+}
+
 fn isolated(
     memory: &mut Memory,
     offset: u64,
@@ -164,6 +181,18 @@ fn isolated(
     pid: u64,
     image: &[u8],
     input: &[u8],
+) -> Option<Exit> {
+    run_worker(memory, offset, selectors, pid, image, input, None)
+}
+
+fn run_worker(
+    memory: &mut Memory,
+    offset: u64,
+    selectors: (u16, u16),
+    pid: u64,
+    image: &[u8],
+    input: &[u8],
+    _out: Option<&mut [u8; 4096]>,
 ) -> Option<Exit> {
     x86_64::instructions::interrupts::without_interrupts(|| {
         let space = memory.load(offset, pid - 1, image, input).ok()?;
@@ -191,6 +220,15 @@ fn isolated(
                 _ => (),
             }
             break;
+        }
+        #[cfg(feature = "internet")]
+        if let (Some(dst), Some(frame), Some(Exit::Code(1..=4097))) =
+            (_out, task.space.output, &result)
+        {
+            let src = VirtAddr::new(offset) + frame.start_address().as_u64();
+            // SAFETY: task has exited, frame was allocated by this loader,
+            // and we copy exactly one initialized page before wiping it.
+            unsafe { core::ptr::copy_nonoverlapping(src.as_ptr::<u8>(), dst.as_mut_ptr(), 4096) }
         }
         memory
             .reap(offset, task.space)
@@ -318,6 +356,35 @@ pub(super) fn check(
         || document(memory, offset, selectors, "TLSv1.2|A|B", true)
     {
         return Err("isolated document check");
+    }
+    #[cfg(feature = "internet")]
+    {
+        // Exercise the actual parser, including the separate output page,
+        // before allowing public traffic. check() verifies frame recovery.
+        let mut output = [0xa5; 4096];
+        let good=b"\x02\x0bexample.comHTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\n\r\nOK";
+        let expected = b"TLSv1.3|example.com|OK";
+        if parse_web(
+            memory,
+            offset,
+            selectors,
+            &good[..good.len() - 1],
+            &mut output,
+        ) != Some(0)
+            || parse_web(memory, offset, selectors, good, &mut output) != Some(expected.len())
+            || &output[..expected.len()] != expected
+            || output[expected.len()..].iter().any(|&b| b != 0)
+            || parse_web(
+                memory,
+                offset,
+                selectors,
+                b"\x02\x0bexample.comHTTP/1.1 302 Found\r\n\r\n",
+                &mut output,
+            )
+            .is_some()
+        {
+            return Err("web process contract");
+        }
     }
     init_services(memory, offset, selectors)?;
     if finished != 127 || memory.free() != before {

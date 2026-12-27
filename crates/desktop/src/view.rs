@@ -146,12 +146,12 @@ impl Desktop {
                     15,
                     if self.spaces[0].note.persistent {
                         "Offline"
+                    } else if self.resolver.is_some_and(reader::native) {
+                        "Native"
+                    } else if self.resolver.is_some() {
+                        "Reader"
                     } else {
-                        if self.resolver.is_some() {
-                            "Reader"
-                        } else {
-                            "RAM only"
-                        }
+                        "RAM only"
                     },
                     BODY,
                     TEXT,
@@ -311,6 +311,8 @@ impl Desktop {
                 [
                     if self.resolver == Some(LAB) {
                         "Local TCP lab. Test traffic is recorded."
+                    } else if self.resolver.is_some_and(reader::native) {
+                        "Native HTTPS. Sites see your public IP."
                     } else if self.resolver.is_some() {
                         "HTTPS reader via Windows. Sites see your IP."
                     } else {

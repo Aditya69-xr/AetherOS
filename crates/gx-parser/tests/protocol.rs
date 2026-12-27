@@ -1,0 +1,174 @@
+extern crate alloc;
+#[path = "../../../kernel/src/internet/http.rs"]
+mod http;
+use gx_parser::{body, parse, resolve};
+use http::{public, Site};
+
+fn message(mode: u8, host: &str, mime: &str, text: &str) -> Vec<u8> {
+    let mut v = vec![mode, host.len() as u8];
+    v.extend_from_slice(host.as_bytes());
+    v.extend_from_slice(
+        format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nContent-Length: {}\r\n\r\n{text}",
+            text.len()
+        )
+        .as_bytes(),
+    );
+    v
+}
+#[test]
+fn current_utc_only() {
+    assert_eq!(http::epoch(2026010100000), Some(1767225600));
+    assert_eq!(
+        http::epoch(2028022900000).unwrap() + 86400,
+        http::epoch(2028030100000).unwrap()
+    );
+    for packed in [
+        2026022900000,
+        2026130100000,
+        2026120186400,
+        2026000000000,
+        0,
+        u64::MAX,
+    ] {
+        assert!(http::epoch(packed).is_none())
+    }
+}
+#[test]
+fn request_policy() {
+    let s = Site::parse("https://example.com/path").unwrap();
+    assert!(s
+        .request()
+        .starts_with("GET /path HTTP/1.1\r\nHost: example.com\r\n"));
+    assert_eq!(s.dns(false).host, "cloudflare-dns.com");
+    assert_eq!(s.dns(true).host, "dns.google");
+    assert!(Site::parse("https://www.youtube.com/embed/jNQXAC9IVRw")
+        .unwrap()
+        .request()
+        .starts_with("GET /oembed?"));
+    for s in [
+        "http://example.com",
+        "https://x",
+        "https://127.0.0.1",
+        "https://a.local",
+        "https://example.com:80",
+        "https://example.com//a",
+        "https://a.org/../b",
+        "https://a.org/%20",
+        "https://a.org/\r\n",
+        "https://a.org/?token",
+        "https://a.org#x",
+        "https://user@site.com",
+        "https://www.youtube.com/embed/1234",
+    ] {
+        assert!(Site::parse(s).is_none(), "{s}");
+    }
+}
+#[test]
+fn privileged_address_check_is_independent() {
+    for a in [
+        [10, 0, 2, 2],
+        [127, 0, 0, 1],
+        [172, 16, 0, 1],
+        [169, 254, 169, 254],
+        [100, 127, 0, 1],
+        [224, 0, 0, 1],
+        [192, 168, 1, 1],
+        [0, 1, 1, 1],
+        [198, 19, 0, 1],
+        [255; 4],
+    ] {
+        assert!(public(&a).is_none())
+    }
+    assert!(public(&[1, 1, 1]).is_none());
+    assert_eq!(public(&[1; 4]), Some([1; 4]));
+}
+#[test]
+fn dns_checks_question_alias_and_private_answers() {
+    let raw = r#"{"Status":0,"TC":false,"Question":[{"name":"example.com.","type":1}],"Answer":[{"name":"example.com.","type":5,"data":"cdn.example.com."},{"name":"cdn.example.com.","type":1,"data":"1.1.1.1"}]}"#;
+    assert_eq!(resolve(raw.as_bytes(), "example.com"), Ok([1; 4]));
+    assert!(resolve(raw.as_bytes(), "other.com").is_err());
+    for (a, b) in [
+        ("1.1.1.1", "127.0.0.1"),
+        ("false", "true"),
+        ("cdn.example.com.", "example.com."),
+        ("\"Status\":0", "\"Status\":0,\"Status\":0"),
+    ] {
+        assert!(resolve(raw.replace(a, b).as_bytes(), "example.com").is_err());
+    }
+    let mut out = [0; 4096];
+    for (mode, mime) in [(0, "application/dns-json"), (4, "application/json")] {
+        assert_eq!(
+            parse(&message(mode, "example.com", mime, raw), &mut out),
+            Ok(4)
+        );
+        assert_eq!(out[..4], [1; 4]);
+    }
+}
+#[test]
+fn strict_framing() {
+    let html = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n";
+    for invalid in [
+        "Content-Length: 2\r\nContent-Length: 2",
+        "Content-Length: 2\r\nTransfer-Encoding: chunked",
+        "Transfer-Encoding: gzip",
+        "Content-Length: +2",
+        "Content-Length: 99999",
+        "Content-Length: 1",
+        "Content-Disposition: attachment",
+        "Content-Type: text/html",
+        "Content-Encoding: gzip",
+    ] {
+        assert!(body(format!("{html}{invalid}\r\n\r\nxy").as_bytes(), "text/html").is_err())
+    }
+    let data = format!("{html}Transfer-Encoding: chunked\r\n\r\n2\r\nxy\r\n0\r\n\r\n");
+    for n in 0..data.len() {
+        assert!(body(&data.as_bytes()[..n], "text/html").unwrap().is_none())
+    }
+    assert_eq!(
+        body(data.as_bytes(), "text/html")
+            .unwrap()
+            .unwrap()
+            .0
+            .as_slice(),
+        b"xy"
+    );
+    assert!(body(data.replace("200", "302").as_bytes(), "text/html").is_err());
+}
+#[test]
+fn text_and_video_never_supply_links() {
+    let mut output = [0; 4096];
+    let docs = [
+        message(
+            2,
+            "example.org",
+            "text/html",
+            "<title>Hello</title><script>untrusted</script><p>Visible|text</p>",
+        ),
+        message(2, "example.org", "text/plain", "Visible|text"),
+        message(
+            3,
+            "www.youtube.com",
+            "application/json",
+            r#"{"type":"video","provider_name":"YouTube","title":"Visible|text","author_name":"A","html":"untrusted"}"#,
+        ),
+    ];
+    for data in docs {
+        let n = parse(&data, &mut output).unwrap();
+        let text = std::str::from_utf8(&output[..n]).unwrap();
+        assert_eq!(text.matches('|').count(), 2);
+        assert!(text.contains("Visible text") && !text.contains("untrusted"));
+        for i in 0..data.len() {
+            for value in [0, 0xff, b'"', b'{', b'|', b'\r', b'<', b'\\'] {
+                let mut mutated = data.clone();
+                mutated[i] = value;
+                if let Ok(n) = parse(&mutated, &mut output) {
+                    assert!(n <= 4096);
+                    if n > 4 {
+                        assert!(output[..n].iter().all(|b| (32..=126).contains(b)))
+                    }
+                }
+            }
+        }
+    }
+}

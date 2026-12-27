@@ -7,6 +7,7 @@ The Aether kernel, renderer and host utilities in this repository are Rust. The 
 | Rustup 1.29.3, compiler, Cargo and Rust libraries | Project toolchain and bare-metal core. See [Rust licences](https://www.rust-lang.org/policies/licenses) for the MIT and Apache 2.0 terms and exceptions. |
 | LLVM 23.1.8, LLD, llvm-ar and its dlltool mode | Linker and import library tools. [Apache 2.0 with LLVM exceptions](https://llvm.org/LICENSE.txt). |
 | rust-osdev bootloader 0.11.17, API and BIOS stages | [Release and build instructions](https://docs.rs/crate/bootloader/0.11.17). The crates declare MIT or Apache 2.0. |
+| Native internet preview | See [native dependencies](native-internet.md) and Cargo.lock. Includes rustls, the RustCrypto provider, webpki-roots, smoltcp, httparse, serde-json-core and heapless. The optional EFI builder uses the rust-osdev bootloader UEFI feature. |
 | QEMU 11.2.0 for Windows | [GPL version 2, with component-specific licences](https://www.qemu.org/docs/master/about/license.html). Setup extracts the verified [Windows package](https://qemu.weilnetz.de/w64/2026/qemu-w64-setup-20261218.exe) locally. |
 | SeaBIOS and SeaVGABIOS | Virtual PC and display firmware supplied with QEMU. See the LGPLv3 notices for [POST](https://github.com/coreboot/seabios/blob/master/src/post.c) and [VGA](https://github.com/coreboot/seabios/blob/master/vgasrc/vgainit.c) and the individual upstream files. |
 | 7-Zip | Existing Windows extractor. See the [7-Zip licensing notes](https://www.7-zip.org/license.txt) for LGPL, BSD and unRAR terms. |

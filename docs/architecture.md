@@ -62,6 +62,7 @@ Adopt a modular monolithic kernel for the first usable version. Start with drive
 | M8 | Workspace sessions, Notes, Files, launcher, settings | Save Study, switch to Build, restart and recover the correct documents and window positions |
 | M9 | Networking experiments, package format, update rollback, compatibility research | Explicitly enabled networking stays separate from default offline tests |
 | M10 | UEFI lab build and hardware readiness review | UEFI boots in a VM and the hardware checklist is independently reviewed before any physical boot |
+| M11 preview | [Guest-native HTTPS](native-internet.md) and an isolated response parser | Live HTTPS with no serial bridge, certificate rejection, a traffic allowlist test and a portable VM. Process separation of UI, transport and rendering is still open. |
 
 ### Kernel engineering rules
 

@@ -48,7 +48,11 @@ pub fn sleep() {
     interrupts::disable();
     // A UART interrupt can arrive after Channel::poll and before sleep.
     // Check both queues with interrupts masked so we cannot miss that wakeup.
-    if READ.load(Relaxed) == WRITE.load(Relaxed) && !super::reader::queued() {
+    #[cfg(not(feature = "internet"))]
+    let serial = super::reader::queued();
+    #[cfg(feature = "internet")]
+    let serial = false;
+    if READ.load(Relaxed) == WRITE.load(Relaxed) && !serial {
         interrupts::enable_and_hlt()
     } else {
         interrupts::enable()
@@ -81,6 +85,7 @@ fn drain() {
     }
 }
 
+#[cfg(not(feature = "internet"))]
 pub(super) fn enable_reader_irq() {
     interrupts::without_interrupts(|| output(0x21, 0xf0));
 }
@@ -95,6 +100,7 @@ fn interrupt(frame: InterruptStackFrame, vector: u8, code: Option<u64>) {
             TICKS.fetch_add(1, Relaxed);
         }
         33 | 44 => drain(),
+        #[cfg(not(feature = "internet"))]
         35 => super::reader::drain(),
         39 => return, // spurious IRQ7
         47 => {

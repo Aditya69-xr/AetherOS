@@ -2,6 +2,13 @@
 //! No relocations, dynamic linking, BSS, writable code or section processing.
 pub const ENTRY: u64 = 0x2000_0000_0000;
 pub fn text(image: &[u8]) -> Option<&[u8]> {
+    segment(image, 4096)
+}
+/// A separate size class for the built-in, statically linked web parser.
+pub fn parser_text(image: &[u8]) -> Option<&[u8]> {
+    segment(image, 128 * 1024)
+}
+fn segment(image: &[u8], limit: usize) -> Option<&[u8]> {
     let header = image.get(..120)?;
     let word = |i: usize| u64::from_le_bytes(header[i..i + 8].try_into().unwrap());
     let bytes = usize::try_from(word(96)).ok()?;
@@ -16,7 +23,7 @@ pub fn text(image: &[u8]) -> Option<&[u8]> {
         || word(80) != ENTRY
         || word(88) != ENTRY
         || word(104) != word(96)
-        || !(1..=4096).contains(&bytes)
+        || !(1..=limit).contains(&bytes)
         || word(112) != 4096
     {
         return None;
@@ -58,6 +65,15 @@ mod tests {
                 assert!(text(&bytes).is_none());
                 bytes[i] ^= 1 << bit;
             }
+        }
+        let mut parser = [0u8; 4096 + 131073];
+        parser[..bytes.len()].copy_from_slice(&bytes);
+        for size in [4097u64, 131072, 131073] {
+            parser[96..104].copy_from_slice(&size.to_le_bytes());
+            parser[104..112].copy_from_slice(&size.to_le_bytes());
+            assert!(text(&parser).is_none());
+            assert_eq!(parser_text(&parser).is_some(), size <= 131072);
+            assert!(parser_text(&parser[..4096 + size as usize - 1]).is_none());
         }
         for len in [0u64, 4097, u64::MAX] {
             bytes[96..104].copy_from_slice(&len.to_le_bytes());

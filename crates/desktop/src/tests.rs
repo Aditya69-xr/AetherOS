@@ -682,3 +682,44 @@ fn youtube_preview_is_explicit_and_has_no_tracking_query() {
         assert!(d.take_request().is_none());
     }
 }
+
+#[test]
+fn dns_choice_is_explicit_and_a_closed_tab_has_no_pending_request() {
+    use Key::*;
+    let mut d = Desktop::new(1280, 720, Stats::default());
+    d.enable_reader(NATIVE);
+    assert!(!d.google_doh());
+    d.key(Ctrl(b'd'));
+    assert!(d.google_doh() && d.take_request().is_none());
+    d.key(Ctrl(b'l'));
+    type_ascii(&mut d, "example.org");
+    d.key_with_router(Enter, |_| Some(5));
+    let (id, url) = d.take_request().unwrap();
+    assert_eq!(url, "https://example.org");
+    d.key(Ctrl(b'd'));
+    assert!(d.google_doh() && d.awaiting(id));
+    d.key(Ctrl(b't'));
+    assert!(d.awaiting(id));
+    d.key(Ctrl(b'w'));
+    assert!(d.awaiting(id));
+    d.key(Alt(b'w'));
+    assert!(!d.awaiting(id));
+    d.receive_page(id, "TLSv1.3|Stale|Document");
+    assert!(d.browser.is_none());
+}
+
+#[test]
+fn net_command_reports_transport_without_requesting_a_page() {
+    use Key::*;
+    let mut d = Desktop::new(1280, 720, Stats::default());
+    d.enable_reader(NATIVE);
+    d.network_status("TLS 1.3 verified");
+    d.key(Alt(b'w'));
+    d.key(Alt(b't'));
+    type_ascii(&mut d, "net");
+    d.key(Enter);
+    let lines = &d.spaces[d.space].terminal.pane().output;
+    assert!(lines.iter().any(|s| s.0.contains("TLS 1.3 verified")));
+    assert!(!lines.iter().any(|s| s.0.contains("Windows")));
+    assert!(d.take_request().is_none());
+}

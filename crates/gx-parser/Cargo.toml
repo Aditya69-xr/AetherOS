@@ -1,0 +1,20 @@
+[package]
+name="gx-parser"
+edition="2021"
+version.workspace=true
+publish=false
+
+[features]
+guest=[]
+
+[[bin]]
+required-features=["guest"]
+name="gx-parser"
+test=false
+bench=false
+
+[dependencies]
+httparse = {version = "=1.10.1", default-features = false}
+serde-json-core = {version = "=0.6.0", default-features = false}
+serde = {version = "1", default-features = false, features = ["derive"]}
+heapless = {version = "=0.8.0", features=["serde"], default-features = false}

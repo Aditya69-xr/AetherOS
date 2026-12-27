@@ -217,7 +217,9 @@ impl Device for Nic {
         fence(Ordering::Acquire);
         let count = (self.dma.read(d + 8) & 0xfff) as usize;
         if status & 0x43000000 != 0x03000000 || !(18..=MTU + 4).contains(&count) {
-            fail("RX")
+            self.dma.arm(self.index);
+            self.index = (self.index + 1) % N;
+            return None;
         }
         let len = count - 4;
         // SAFETY: CPU owns this RX slot and verified length. Never follow an

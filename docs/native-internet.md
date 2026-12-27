@@ -1,0 +1,57 @@
+# Aether Native · M11 preview
+
+This edition still identifies as Aether 0.8.0. M11 is the project label for the first networked UEFI guest and portable disk. M9 update installation and M10 hardware review remain open.
+
+## Start
+
+Extract the portable VM and open its .vbox file with Oracle VirtualBox. Keep boot.vdi alongside it. The guest requires 4 GiB of RAM. Allow extra memory for the host. This profile was tested on VirtualBox 7.2.20 for Windows with one virtual CPU, EFI64, a UTC RTC, a CPU exposing RDRAND and the default NAT subnet. The VM has an IDE boot disk and no workspace disk. Choose Power Off rather than saving the VM state.
+
+The source bundle also contains two Windows VM launchers. Run-Aether-Independent.cmd selects the native EFI64 disk. Run-VirtualBox-Native-Internet.cmd selects BIOS. The ported firmware images are distinct from the offline desktop and legacy Windows-assisted Reader. The launchers set up virtual hardware. There is no guest browser fallback to COM2, Python, Edge or a Windows networking service. The guest still depends on the hypervisor for the virtual machine and NAT.
+
+| Control | Action |
+| --- | --- |
+| Ctrl + L, type example.org, Enter | Request a small HTTPS page |
+| Ctrl + L, type yt jNQXAC9IVRw, Enter | Fetch the YouTube title and channel via oEmbed |
+| Ctrl + D on a single idle start tab | Switch between Cloudflare and Google encrypted DNS |
+| Ctrl + I | Inspect the transport |
+| Alt + W, Alt + T, type net, Enter | Report the guest transport, resolver and last status without a network request |
+
+## Boundary of this build
+
+The reader supports small public TLS 1.3 sites using IPv4, HTTP/1.1, plain text or passive HTML. The URL limit is 96 ASCII bytes. Queries, fragments, ports, private destinations, automatic redirects, attachments and compressed content are blocked. YouTube watch links with a bare 11-character ID are normalized locally into an explicit metadata request. The guest ignores player HTML. It has no JavaScript engine, media pipeline, audio driver or YouTube playback. The 16 KiB body limit and simple text extraction exclude many sites. There is no form submission, cookie store or remote script execution. A blocked or unavailable page may show a generic error. Terminal net shows a diagnostic label.
+
+Aether owns the PCnet driver, smoltcp IPv4 and TCP stack, certificate validation and HTTP processing. The tested device is an Am79C973 at PCI bus 0, slot 3, with MAC 525400123456 and fixed NAT address 10.0.2.15/24 via gateway 10.0.2.2. Avoid bridged networking. The dedicated native build omits the COM2 Reader driver. It relies on getrandom with the CPU RDRAND backend and the UTC RTC provided by this VM. A compromised host can control both. Trust roots are embedded at build time and need maintenance.
+
+HTTP framing, DNS answer parsing, passive HTML and YouTube metadata extraction use a separate short-lived ring 3 program. It has an RX image, private non-executable stack with guards, bounded read-only input and one non-executable output page. It receives no file or network handles. Faults and budget overruns discard its result. The kernel checks IP ranges independently and runs a separate document validation task before updating Gxsink. Kernel boot tests check incomplete, valid and rejected responses and recovery of all owned frames. Closing a pending page cancels subsequent work when the network loop sees that its request ID is gone. Previously sent traffic cannot be recalled.
+
+The NIC, TCP, TLS, screen compositor and desktop apps still run in the kernel. There is no complete per-site renderer isolation or independently sandboxed network process. The resolver can observe hostnames. The network can observe IPs and TLS server names. Sites can see the public IP. No protection against host monitoring, saved VM memory, a malicious hypervisor or a privileged guest bug is claimed. Test captures under target are local artifacts and are excluded from the release.
+
+## Security and release gates
+
+Use only public test material. The locked dependencies include rustls 0.23.49 with rustls-rustcrypto 0.1.0-pre.0. The [provider's own release notes and warning](https://docs.rs/crate/rustls-rustcrypto/0.1.0-pre.0) exclude production use. Aether uses the portable software backends because the kernel target does not use SIMD. This build uses webpki-roots 1.0.12, smoltcp 0.14.0, getrandom 0.4.4, httparse 1.10.1, heapless 0.8.0 and serde-json-core 0.6.0. See Cargo.lock for transitive versions. A local archive integrity check is not an independent security audit.
+
+There is no production signed installer, rollback-resistant version store, encrypted persistent workspace or verified boot chain. Do not flash this image to a physical drive. Real device discovery, DMA isolation, physical storage, network adapter drivers and independent firmware review are still required. Full browsing will also need a maintained web engine, isolated UI and network services, site partitioning and media support. No user disk was modified to install Aether.
+
+## Validation on the preview
+
+* 68 Rust tests passed, including parser mutations, DNS aliases, numeric and private address rejection, HTTP framing, clock validation, tab cancellation and the net command. Formatting and Clippy passed. The cached source checker matched 171 archives and 8246 packaged files.
+* EFI64 with Cloudflare and BIOS with Google each loaded example.com and the YouTube metadata inside the guest. Captures contained 57 and 58 frames respectively. The tests checked outbound TLS client names and ports, the paired resolver and site flows, no additional connections, and no request while typing an address. A deliberately advanced guest clock caused certificate rejection after only the resolver flow. The test restored the clock and disconnected diagnostic logging. Packet tests cover the guest adapter during the test window only.
+* The extracted portable VDI converted back to the exact raw EFI disk hash. A fresh boot loaded example.org with disconnected COM1 and disabled COM2. The portable bundle has no Python or Windows launcher.
+* The ordinary offline guest passed an empty capture test, private restart, desktop input and two restarts. A separate QEMU run measured 18.3 ms median and 21.4 ms p95 over 20 keys including capture at 1600 by 900. These are offline QEMU results. They do not measure native web latency or video performance.
+
+## Reproduce
+
+Use the project's pinned toolchain on Windows. Power off the dedicated VMs first. The three internet tests contact public services. The last one advances only the test VM's firmware clock for a negative test.
+
+~~~powershell
+.\dev.ps1 test
+.\dev.ps1 lint
+.\scripts\build-internet.ps1
+python -I -B -S tests/internet.py --uefi
+python -I -B -S tests/internet.py --google
+python -I -B -S tests/internet.py --uefi --expired
+.\scripts\virtualbox.ps1 -Internet -Uefi -PrepareOnly -Portable *>target/portable.log
+.\tests\portable.ps1
+~~~
+
+The portable test outputs a screenshot path for manual inspection. The native UEFI disk is target/internet/target/aether/aether-uefi.img and the BIOS disk is target/internet/target/aether/aether.img. Portable export creates a fresh machine and unregisters it without deleting its disk. Both the portable export and the source archive are unsigned development bundles.

@@ -2,6 +2,7 @@ pub mod devices;
 pub mod display;
 pub mod isolation;
 pub mod memory;
+#[cfg(not(feature = "internet"))]
 pub mod reader;
 pub mod rtc;
 use core::arch::asm;

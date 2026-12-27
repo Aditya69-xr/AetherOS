@@ -1,6 +1,12 @@
 //! No remote markup, scripts, styles or escape codes enter the compositor.
 use super::*;
 
+pub const NATIVE: &str = "Native Cloudflare";
+pub const GOOGLE: &str = "Native Google";
+pub fn native(resolver: &str) -> bool {
+    matches!(resolver, NATIVE | GOOGLE)
+}
+
 pub const LAB: &str = "VirtualBox lab";
 pub const LAB_URL: &str = "aether://lab";
 
@@ -222,6 +228,8 @@ impl Page {
             y + 29,
             &if resolver == LAB {
                 String::from("Private switch    /    Native TCP    /    Unencrypted test data")
+            } else if native(resolver) {
+                format!("{status}    /    Aether TCP    /    {resolver} DoH")
             } else {
                 format!("{status}    /    {resolver} DNS    /    Text only")
             },
@@ -235,6 +243,18 @@ impl Page {
                     "Aether guest to Aether guest",
                     "Only the fixed lab request is sent.",
                     "No public route, DNS or TLS in this test.",
+                    "Ctrl + I to return",
+                ]
+            } else if native(resolver) {
+                [
+                    "Aether PCnet and IPv4 TCP",
+                    if resolver == GOOGLE {
+                        "DNS over HTTPS via Google"
+                    } else {
+                        "DNS over HTTPS via Cloudflare"
+                    },
+                    "TLS 1.3 with certificate and hostname checks",
+                    "16 KiB body limit. No scripts or video.",
                     "Ctrl + I to return",
                 ]
             } else {

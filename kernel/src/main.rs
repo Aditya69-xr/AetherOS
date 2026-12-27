@@ -5,14 +5,18 @@
 
 extern crate alloc;
 mod arch;
+#[cfg(feature = "internet")]
+mod internet;
+#[cfg(all(feature = "internet", feature = "native-reader"))]
+compile_error!("Internet and internal switch profiles require separate images");
 #[cfg(feature = "native-reader")]
 mod native_reader;
-#[cfg(feature = "native-reader")]
+#[cfg(any(feature = "internet", feature = "native-reader"))]
 #[path = "bin/pcnetcheck/nic.rs"]
 mod nic;
-#[cfg(feature = "native-reader")]
+#[cfg(any(feature = "internet", feature = "native-reader"))]
 const CLIENT: [u8; 6] = [0x52, 0x54, 0, 0x12, 0x34, 0x56];
-#[cfg(feature = "native-reader")]
+#[cfg(any(feature = "internet", feature = "native-reader"))]
 const SERVER: [u8; 6] = [0x52, 0x55, 10, 0, 2, 2];
 use arch::x86_64::{devices, memory};
 use arch::x86_64::{halt, start, Serial};
@@ -46,7 +50,7 @@ fn boot(info: &'static mut BootInfo) -> ! {
     if Serial.write_str("BOOT_ENTRY\nSERIAL_OK\n").is_err() {
         fail("serial timeout");
     }
-    #[cfg(feature = "native-reader")]
+    #[cfg(any(feature = "internet", feature = "native-reader"))]
     let adapter = nic::Nic::start(info);
     let Some(fb) = info.framebuffer.as_mut() else {
         fail("no framebuffer")
@@ -144,7 +148,20 @@ fn boot(info: &'static mut BootInfo) -> ! {
         desk.enable_reader(desktop::LAB);
         native_reader::Reader::new(adapter)
     };
+    #[cfg(feature = "internet")]
+    let mut net = {
+        if notebook.is_some()
+            || adapter.mac != CLIENT
+            || arch::x86_64::display::resolver().is_some()
+        {
+            fail("internet profile mismatch")
+        }
+        desk.enable_reader(desktop::NATIVE);
+        internet::Reader::new(adapter)
+    };
+    #[cfg(not(feature = "internet"))]
     let mut channel = None;
+    #[cfg(not(feature = "internet"))]
     if let Some(resolver) = arch::x86_64::display::resolver() {
         if notebook.is_some() {
             fail("reader requires temporary guest")
@@ -196,6 +213,19 @@ fn boot(info: &'static mut BootInfo) -> ! {
                 });
             }
         }
+        #[cfg(feature = "internet")]
+        net.poll(&mut desk, |data, out| {
+            use arch::x86_64::isolation;
+            let n = isolation::parse_web(&mut memory, offset, selectors, data, out)?;
+            if matches!(data[0], 2 | 3) && n != 0 {
+                let text = core::str::from_utf8(&out[..n]).ok()?;
+                if !isolation::document(&mut memory, offset, selectors, text, false) {
+                    return None;
+                }
+            }
+            Some(n)
+        });
+        #[cfg(not(feature = "internet"))]
         if let Some(reader) = channel.as_mut() {
             reader.poll(&mut desk, |data| {
                 arch::x86_64::isolation::document(&mut memory, offset, selectors, data, false)
