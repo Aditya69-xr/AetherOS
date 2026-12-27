@@ -14,7 +14,7 @@ A short-lived ring 3 program checks each address and another checks each incomin
 
 The kernel still handles framing, private lab TCP, desktop parsing and rendering. Tabs and desktop apps lack independent sandboxes. The guest relies on the Windows helper for TLS. A compromised host, privileged guest code or saved VM snapshot can expose session state. The resolver sees domain names and sites see the host IP. Closing tabs discards navigation references without promising secure erasure of all heap copies.
 
-Network and extraction helpers run in separate short-lived processes. Each joins a Windows job before reading the request. Job setup failure stops the worker. The one-process and 96 MiB commit limits bound resource use. See [Windows job limits](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-jobobject_basic_limit_information). OS-level filesystem and network isolation for extraction remains open. Python audit hooks provide defense in depth.
+Network and extraction helpers run in separate short-lived processes. Each joins a Windows job before reading the request. Job setup failure stops the worker. The one-process and 96 MiB commit limits bound resource use. See [Windows job limits](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-jobobject_basic_limit_information). The [job UI policy](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-jobobject_basic_ui_restrictions) also restricts clipboard access, external window handles and global desktop settings. The workers retain normal user integrity. OS-level filesystem and network isolation for extraction remains open. Python audit hooks provide defense in depth.
 
 ## Update staging
 
@@ -41,6 +41,8 @@ python -I -S -B tests/reader_policy.py
 python -I -S -B tests/worker_limits.py
 python -I -S -B tests/reader_vm.py
 python -I -S -B tests/reader_vm.py --stress
+# Optional 40-minute test with 800 offline link navigations
+python -I -S -B tests/reader_vm.py --endurance
 .\dev.ps1 traffic
 .\dev.ps1 privacy
 .\dev.ps1 interact
@@ -56,8 +58,8 @@ python -I -S -B tests/reader_connections.py cloudflare --youtube
 python -I -S -B tests/reader_connections.py google --youtube
 ~~~
 
-* 60 Rust tests, six setup simulations, 13 helper policy tests including 1000 metadata mutations, Windows job checks and the EFI cold boot passed. The offline Reader stress run acknowledged 101 synthetic pages without extra requests. Both live VirtualBox tests received guest acknowledgements. Resolver tests counted Python socket events only.
-* Native lab captures contained 14 frames per guest for two requests. The separate QEMU offline test detected its positive control and recorded zero guest packets in the measured session. Private restart dropped a synthetic note. Workspace interaction passed two restarts.
+* 60 Rust tests, six setup simulations, 13 helper policy tests including 1000 metadata mutations, Windows job checks and the EFI cold boot passed. The short offline Reader stress run acknowledged 101 synthetic pages. The 40-minute run delivered 801 synthetic pages across 800 navigations with no extra requests, including after closing and reopening Gxsink. This measures repeated document handling and process cleanup, not internet bandwidth or video playback. Both live VirtualBox tests received guest acknowledgements. Resolver tests counted Python socket events only.
+* Native lab captures contained 14 frames per guest for two requests. The separate QEMU offline test detected its positive control and recorded zero guest packets in the measured session. Private restart dropped a synthetic note. Workspace interaction passed two restarts. The 4 GiB QEMU desktop passed a five-minute idle test.
 * Gxsink caches line breaks by width, skips repainting hidden tab replies and checks queued UART bytes before CPU sleep. One 1600 by 900 QEMU run with 4 GiB and 20 keys measured 19.8 ms median and 24.3 ms p95 including screen capture. Host load varies. These measurements do not predict VirtualBox frame rate.
 * After cargo fetch --locked in the project environment, python -I -S -B tests/locked_sources.py checked 78 cached workspace archives against Cargo.lock and compared 5018 packaged files. This excludes separately resolved build tools, extra files and vulnerability analysis.
 

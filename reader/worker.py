@@ -33,7 +33,7 @@ def restrict():
     create.argtypes = [wt.LPVOID, wt.LPCWSTR]
     create.restype = wt.HANDLE
     configure = kernel.SetInformationJobObject
-    configure.argtypes = [wt.HANDLE, ct.c_int, ct.POINTER(Extended), wt.DWORD]
+    configure.argtypes = [wt.HANDLE, ct.c_int, wt.LPVOID, wt.DWORD]
     configure.restype = wt.BOOL
     assign = kernel.AssignProcessToJobObject
     assign.argtypes = [wt.HANDLE, wt.HANDLE]
@@ -49,6 +49,12 @@ def restrict():
     # JobObjectExtendedLimitInformation and current-process pseudo handle.
     if not configure(job, 9, ct.byref(limits), ct.sizeof(limits)) or not assign(job, wt.HANDLE(-1)):
         raise ct.WinError(ct.get_last_error())
+    # JobObjectBasicUIRestrictions. Deny clipboard access, cross-job UI
+    # handles, desktop changes and system-wide UI operations.
+    ui = wt.DWORD(0xff)
+    if not configure(job, 4, ct.byref(ui), ct.sizeof(ui)):
+        raise ct.WinError(ct.get_last_error())
+    return job
 
 
 if __name__ == "__main__":

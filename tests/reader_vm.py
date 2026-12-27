@@ -13,7 +13,9 @@ ROOT = Path(__file__).resolve().parents[1]
 reader = runpy.run_path(str(ROOT / "reader/launch.py"))
 
 
-def check(live, long_page=False, stress=False):
+def check(live, long_page=False, stress=False, endurance=False):
+    stress = stress or endurance
+    steps = 800 if endurance else 100
     if stress and live:
         raise ValueError("stress uses local fixtures only")
     pipe = "aether-" + uuid.uuid4().hex
@@ -60,7 +62,7 @@ def check(live, long_page=False, stress=False):
     args[args.index("null")] = "file:" + str(boot)
     vm = subprocess.Popen(args, cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           creationflags=subprocess.CREATE_NO_WINDOW)
-    guard = threading.Timer(420 if stress else 115, vm.kill)
+    guard = threading.Timer(2700 if endurance else 420 if stress else 115, vm.kill)
     guard.start()
     try:
         deadline = time.monotonic() + 12
@@ -135,7 +137,8 @@ def check(live, long_page=False, stress=False):
             if not long_page:
                 assert hashlib.sha256(title).hexdigest()=="4e7ffc6336ca8b280e8ec018b17cdc9fc5957eeea753edaa1f682b515ffb9735", hashlib.sha256(title).hexdigest()
             if stress:
-                for index in range(1, 101):
+                start = time.monotonic()
+                for index in range(1, steps + 1):
                     delivered.clear()
                     key("1")
                     assert len(seen) == index
@@ -145,15 +148,18 @@ def check(live, long_page=False, stress=False):
                         raise RuntimeError(f"missing document {index}, requests={len(seen)}")
                     # Let the previous repaint finish before selecting the next link.
                     time.sleep(.15)
+                    if endurance:
+                        time.sleep(max(0, start + 3 * index - time.monotonic()))
                     if index % 20 == 0:
-                        print(index, "acknowledged navigations", flush=True)
+                        print(index, "acknowledged navigations after",
+                              round(time.monotonic()-start, 1), "seconds", flush=True)
                 capture("stress-final")
                 key("alt-w")
                 key("alt-g")
                 time.sleep(.5)
-                assert len(seen) == 101 and vm.poll() is None
+                assert len(seen) == steps + 1 and vm.poll() is None
                 assert b"AETHER_FAIL" not in boot.read_bytes()
-                print("PASS 101 offline documents, 100 link navigations, no extra requests")
+                print("PASS", steps + 1, "offline documents,", steps, "link navigations, no extra requests")
                 return
             key("ctrl-t")
             key("ctrl-tab")
@@ -189,4 +195,4 @@ def check(live, long_page=False, stress=False):
 
 
 if __name__ == "__main__":
-    check("--live" in sys.argv, sys.argv[1:]==["--live","--long"], "--stress" in sys.argv)
+    check("--live" in sys.argv, sys.argv[1:]==["--live","--long"], "--stress" in sys.argv, "--endurance" in sys.argv)

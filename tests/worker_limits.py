@@ -7,7 +7,14 @@ import sys
 root = Path(__file__).resolve().parents[1]
 if __name__ == "__main__" and sys.argv[1:] == ["--probe"]:
     restrict = runpy.run_path(str(root / "reader/worker.py"))["restrict"]
-    restrict()
+    import ctypes as ct
+    from ctypes import wintypes as wt
+    job = restrict()
+    mask = wt.DWORD()
+    query = ct.WinDLL("kernel32", use_last_error=True).QueryInformationJobObject
+    if not query(wt.HANDLE(job), 4, ct.byref(mask), ct.sizeof(mask), None):
+        raise ct.WinError(ct.get_last_error())
+    assert mask.value == 0xff
     try:
         bytearray(100 * 1024 * 1024)
     except MemoryError:
@@ -21,7 +28,7 @@ if __name__ == "__main__" and sys.argv[1:] == ["--probe"]:
     else:
         if nested.returncode == 0:
             raise AssertionError("child process ran")
-    print("PASS worker memory and process limits")
+    print("PASS worker UI policy, memory and process limits")
 elif __name__ == "__main__":
     subprocess.run([sys.executable, "-I", "-S", "-B", __file__, "--probe"], check=True, timeout=15)
     worker = runpy.run_path(str(root / "reader/launch.py"))["child"]
