@@ -175,6 +175,11 @@ def fetch(url, provider):
     guard.permit(RESOLVERS[provider][1])
     ip = resolve(ctx, provider, host)
     guard.permit(ip)
+    # Explicit video URLs request metadata only. Never fetch the iframe or thumbnail.
+    video = re.fullmatch(r"/(?:embed|shorts)/([A-Za-z0-9_-]{11})", path)
+    if host == "www.youtube.com" and video:
+        endpoint = "/oembed?url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3D" + video[1] + "&format=json"
+        return get(ctx, host, ip, endpoint, "application/json", 16384)
     return get(ctx, host, ip, path, "text/html, text/plain", 524288)
 
 

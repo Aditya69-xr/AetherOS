@@ -459,14 +459,21 @@ impl Desktop {
         Some((self.request_id, p.url.clone()))
     }
     pub fn receive_page(&mut self, id: u32, data: &str) {
-        for b in self.browser.iter_mut().chain(self.tabs.iter_mut()) {
+        for (index, b) in self
+            .browser
+            .iter_mut()
+            .chain(self.tabs.iter_mut())
+            .enumerate()
+        {
             if let Some(page) = b
                 .remote
                 .as_mut()
                 .filter(|p| id != 0 && p.serial == Some(id))
             {
                 page.receive(data);
-                self.refresh(gxsink::window(self.w, self.h));
+                if index == 0 {
+                    self.refresh(gxsink::window(self.w, self.h));
+                }
                 return;
             }
         }

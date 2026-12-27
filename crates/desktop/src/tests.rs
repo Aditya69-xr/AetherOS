@@ -509,7 +509,9 @@ fn reader_tabs_keep_results_separate_and_close_together() {
     let (id, url) = d.take_request().unwrap();
     assert_eq!(url, "https://www.python.org");
     d.key(Ctrl(b't'));
+    d.redraw(Stats::default());
     d.receive_page(id, "TLSv1.3|Title|Text");
+    assert!(matches!(d.redraw(Stats::default()), Damage::None));
     assert!(d.browser.as_ref().unwrap().remote.is_none());
     d.key(Ctrl(b'\t'));
     assert_eq!(
@@ -645,4 +647,38 @@ fn lab_only_accepts_explicit_routed_local_request() {
     }
     d.key_with_router(Enter, |_| Some(6));
     assert!(d.take_request().is_none());
+}
+
+#[test]
+fn youtube_preview_is_explicit_and_has_no_tracking_query() {
+    use Key::*;
+    for url in [
+        "yt jNQXAC9IVRw",
+        "https://youtu.be/jNQXAC9IVRw",
+        "www.youtube.com/watch?v=jNQXAC9IVRw",
+    ] {
+        let mut d = Desktop::new(1280, 720, Stats::default());
+        d.enable_reader("Cloudflare");
+        d.key(Ctrl(b'l'));
+        type_ascii(&mut d, url);
+        assert!(d.take_request().is_none());
+        d.key_with_router(Enter, |_| Some(5));
+        assert_eq!(
+            d.take_request().unwrap().1,
+            "https://www.youtube.com/embed/jNQXAC9IVRw"
+        );
+        assert!(d.take_request().is_none());
+    }
+    for bad in [
+        "yt jNQXAC9IVRw&more",
+        "yt abc",
+        "www.youtube.com/watch?v=jNQXAC9IVRw&tracking=1",
+    ] {
+        let mut d = Desktop::new(1280, 720, Stats::default());
+        d.enable_reader("Cloudflare");
+        d.key(Ctrl(b'l'));
+        type_ascii(&mut d, bad);
+        d.key_with_router(Enter, |_| Some(5));
+        assert!(d.take_request().is_none());
+    }
 }

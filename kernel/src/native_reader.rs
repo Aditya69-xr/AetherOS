@@ -52,7 +52,7 @@ impl Reader {
             closing: false,
         }
     }
-    pub fn poll(&mut self, desk: &mut desktop::Desktop) {
+    pub fn poll(&mut self, desk: &mut desktop::Desktop, mut validate: impl FnMut(&str) -> bool) {
         let now = devices::ticks();
         if self.pending.is_none() {
             let Some((id, url)) = desk.take_request() else {
@@ -116,7 +116,7 @@ impl Reader {
             } else {
                 core::str::from_utf8(&self.data[..self.received]).unwrap_or("")
             };
-            desk.receive_page(id, text);
+            desk.receive_page(id, if validate(text) { text } else { "" });
             self.data.fill(0);
             self.pending = None;
             let _ = Serial.write_str("LAB_FINISHED\n");

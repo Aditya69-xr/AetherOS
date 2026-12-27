@@ -46,7 +46,9 @@ pub fn pop() -> Option<(bool, u8)> {
 
 pub fn sleep() {
     interrupts::disable();
-    if READ.load(Relaxed) == WRITE.load(Relaxed) {
+    // A UART interrupt can arrive after Channel::poll and before sleep.
+    // Check both queues with interrupts masked so we cannot miss that wakeup.
+    if READ.load(Relaxed) == WRITE.load(Relaxed) && !super::reader::queued() {
         interrupts::enable_and_hlt()
     } else {
         interrupts::enable()

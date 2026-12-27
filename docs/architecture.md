@@ -35,7 +35,7 @@ The primary IDE slave must match the intended serial, capacity and volume header
 
 ## Roadmap
 
-M2 and M3 are implemented for the QEMU profile. To make the requested desktop usable early, the build also includes selected M6â€“M8 features as kernel components. The following table describes the intended separation after M4 and M5. The M4 acceptance tasks and Gxsink typed-address checker now use isolated user address spaces. Desktop apps still run in the kernel.
+M2 and M3 are implemented for the QEMU profile. To make the requested desktop usable early, the build also includes selected M6â€“M8 features as kernel components. The following table describes the intended separation after M4 and M5. The M4 acceptance tasks and Gxsink address and document validators now use isolated user address spaces. Desktop apps still run in the kernel.
 
 Adopt a modular monolithic kernel for the first usable version. Start with drivers compiled into the kernel and explicit internal interfaces. Once processes and IPC work, move policy, the compositor and applications into user space. Do not describe this design as a microkernel. Keep application failures out of kernel privilege wherever possible.
 

@@ -197,10 +197,14 @@ fn boot(info: &'static mut BootInfo) -> ! {
             }
         }
         if let Some(reader) = channel.as_mut() {
-            reader.poll(&mut desk)
+            reader.poll(&mut desk, |data| {
+                arch::x86_64::isolation::document(&mut memory, offset, selectors, data, false)
+            })
         }
         #[cfg(feature = "native-reader")]
-        net.poll(&mut desk);
+        net.poll(&mut desk, |data| {
+            arch::x86_64::isolation::document(&mut memory, offset, selectors, data, true)
+        });
         let next = desk.pointer();
         let current = stats();
         if current.seconds >= sync {

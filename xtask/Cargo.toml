@@ -4,6 +4,9 @@ edition = "2021"
 version.workspace = true
 publish = false
 
+[features]
+uefi = ["bootloader/uefi"]
+
 [dependencies]
 bootloader = { version = "=0.11.17", default-features = false, features = ["bios"] }
 boot-log = { path = "../crates/boot-log" }

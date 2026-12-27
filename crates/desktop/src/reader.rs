@@ -54,6 +54,13 @@ pub(super) struct Page {
     pub links: Vec<String>,
     offset: usize,
     max: core::cell::Cell<usize>,
+    layout: core::cell::RefCell<Layout>,
+}
+
+#[derive(Default)]
+struct Layout {
+    width: Option<i32>,
+    lines: Vec<(u16, u16)>,
 }
 
 pub fn candidate(url: &str) -> bool {
@@ -63,6 +70,51 @@ pub fn candidate(url: &str) -> bool {
         && url
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b":/._~-".contains(&b))
+}
+
+impl Layout {
+    // Page::receive replaces the entire page, including this cache.
+    fn wrap(&mut self, text: &str, w: i32) {
+        if self.width == Some(w) {
+            return;
+        }
+        self.width = Some(w);
+        self.lines.clear();
+        // Input has already been checked for printable ASCII. Wrap at spaces,
+        // splitting only tokens that cannot fit even on an empty line.
+        let mut rest = text.trim_start();
+        while !rest.is_empty() {
+            let mut width = 0;
+            let mut end = rest.len();
+            let mut space = None;
+            for (i, b) in rest.bytes().enumerate() {
+                if b == b' ' {
+                    space = Some(i)
+                }
+                width += advance(BODY, b);
+                if width > w {
+                    end = space.unwrap_or(i).max(1);
+                    break;
+                }
+            }
+            // The validated document body is at most 4800 ASCII bytes.
+            let start = text.len() - rest.len();
+            self.lines.push((start as u16, (start + end) as u16));
+            rest = rest[end..].trim_start();
+        }
+    }
+}
+
+#[test]
+fn wrapping_respects_width_and_replacement() {
+    let mut page = Page::parse("TLSv1.3|Title| abc def ").unwrap();
+    page.layout.get_mut().wrap(&page.text, 1);
+    assert_eq!(page.layout.get_mut().lines.len(), 6);
+    page.layout.get_mut().wrap(&page.text, 1000);
+    assert_eq!(page.layout.get_mut().lines, [(1, 9)]);
+    page.receive("TLSv1.3|A|x");
+    page.layout.get_mut().wrap(&page.text, 1000);
+    assert_eq!(page.layout.get_mut().lines, [(0, 1)]);
 }
 
 impl Page {
@@ -204,39 +256,20 @@ impl Page {
         let first = y + 92;
         let bottom = self.row(r, 0).y - 6;
         let rows = ((bottom - first) / 23).max(1) as usize;
-        let mut n = 0usize;
         let body = rect(x, first, w, bottom - first);
         c.clip = clip.intersect(body);
-        // Input has already been checked for printable ASCII. Wrap at spaces,
-        // splitting only tokens that cannot fit even on an empty line.
-        let mut rest = self.text.trim_start();
-        while !rest.is_empty() {
-            let mut width = 0;
-            let mut end = rest.len();
-            let mut space = None;
-            for (i, b) in rest.bytes().enumerate() {
-                if b == b' ' {
-                    space = Some(i)
-                }
-                width += advance(BODY, b);
-                if width > w {
-                    end = space.unwrap_or(i).max(1);
-                    break;
-                }
-            }
-            if (self.offset..self.offset + rows).contains(&n) {
-                c.text(
-                    x,
-                    first + (n - self.offset) as i32 * 23,
-                    &rest[..end],
-                    BODY,
-                    TEXT,
-                );
-            }
-            rest = rest[end..].trim_start();
-            n += 1;
+        let mut layout = self.layout.borrow_mut();
+        layout.wrap(&self.text, w);
+        self.max.set(layout.lines.len().saturating_sub(rows));
+        for (i, &(start, end)) in layout.lines.iter().skip(self.offset).take(rows).enumerate() {
+            c.text(
+                x,
+                first + i as i32 * 23,
+                &self.text[start as usize..end as usize],
+                BODY,
+                TEXT,
+            );
         }
-        self.max.set(n.saturating_sub(rows));
         for (i, url) in self.links.iter().enumerate() {
             let b = self.row(r, i);
             c.clip = clip.intersect(b);

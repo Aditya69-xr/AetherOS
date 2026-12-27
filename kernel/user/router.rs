@@ -18,8 +18,7 @@ extern "C" fn _start(data: *const u8, len: usize) -> ! {
     if len > 96 {
         exit(0);
     }
-    // SAFETY: the loader places the bounded address at the bottom of this
-    // task's private stack page, separately from the stack top.
+    // SAFETY: the loader supplies a bounded address in private read-only memory.
     let address = unsafe { core::slice::from_raw_parts(data, len) };
     let code = match address {
         b"aether://home" => 1,

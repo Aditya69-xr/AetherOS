@@ -10,7 +10,11 @@ fn main() -> Result<()> {
     let mut args = std::env::args_os().skip(1);
     let task = args.next().unwrap_or_else(|| "build".into());
     if task == "build" {
-        return image::build();
+        return image::build(false);
+    }
+    #[cfg(feature = "uefi")]
+    if task == "uefi" {
+        return image::build(true);
     }
     let qemu = args.next().ok_or("expected path to QEMU")?;
     let seconds = args

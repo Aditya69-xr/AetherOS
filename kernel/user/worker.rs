@@ -10,6 +10,10 @@ core::arch::global_asm!(r#"
 _start:
     mov eax, 2
     int 0x80
+    cmp eax, 15
+    je input_write
+    cmp eax, 16
+    je input_execute
     cmp eax, 11
     je bad_opcode
     cmp eax, 12
@@ -28,6 +32,11 @@ _start:
     je readonly
     mov al, [rdi]
     jmp fail
+input_write:
+    mov byte ptr [rdi], 0
+    jmp fail
+input_execute:
+    jmp rdi
 bad_opcode:
     ud2
 privileged:

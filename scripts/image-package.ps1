@@ -51,3 +51,46 @@ function Read-AetherImagePackage {
     [Array]::Copy($packet, 16, $verified, 0, $size)
     return [pscustomobject]@{Generation=$generation; Image=$verified}
 }
+
+# Offline staging lab. The directory and external minimum must be trusted.
+# An explicit provisioned file is required. Never reset missing state to zero.
+function Update-AetherStagedPackage {
+    param(
+        [Parameter(Mandatory)][string] $Directory,
+        [Parameter(Mandatory)][byte[]] $Candidate,
+        [Parameter(Mandatory)][uint64] $MinimumGeneration,
+        [Parameter(Mandatory)][Security.Cryptography.RSA] $TrustedKey
+    )
+    $ErrorActionPreference='Stop'
+    if (!$MinimumGeneration -or $Candidate.Length -gt (16MB+400)) {throw 'Invalid staging parameters'}
+    $dir=[IO.Path]::GetFullPath($Directory)
+    $active=[IO.Path]::Combine($dir,'current.pkg')
+    $pending=[IO.Path]::Combine($dir,[IO.Path]::GetRandomFileName())
+    $lock=[IO.File]::Open([IO.Path]::Combine($dir,'stage.lock'),'OpenOrCreate','ReadWrite','None')
+    $created=$false
+    try {
+        $inputFile=[IO.File]::Open($active,'Open','Read','Read')
+        try {
+            if ($inputFile.Length -gt (16MB+400)) {throw 'Invalid current package'}
+            $reader=[IO.BinaryReader]::new($inputFile)
+            try {
+                $old=Read-AetherImagePackage ($reader.ReadBytes([int]$inputFile.Length)) 0 $TrustedKey
+            } finally { $reader.Dispose() }
+        } finally { $inputFile.Dispose() }
+        if ($old.Generation -lt $MinimumGeneration) { throw 'Current package below trusted minimum' }
+        [byte[]]$snapshot=$Candidate.Clone()
+        $next=Read-AetherImagePackage $snapshot $old.Generation $TrustedKey
+        $outputFile=[IO.File]::Open($pending,'CreateNew','Write','None')
+        $created=$true
+        try {
+            $outputFile.Write($snapshot,0,$snapshot.Length)
+            $outputFile.Flush($true)
+        } finally { $outputFile.Dispose() }
+        [IO.File]::Replace($pending,$active,[NullString]::Value)
+        $created=$false
+        return $next.Generation
+    } finally {
+        try { if ($created) { [IO.File]::Delete($pending) } }
+        finally { $lock.Dispose() }
+    }
+}

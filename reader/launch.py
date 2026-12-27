@@ -13,7 +13,7 @@ RESOLVERS = {"cloudflare": "R", "google": "G"}
 def child(name, option, data, timeout):
     # URLs and response bytes travel over private pipes, never argv.
     result = subprocess.run(
-        [sys.executable, "-I", "-B", "-S", str(HERE / name), option],
+        [sys.executable, "-I", "-B", "-S", str(HERE / "worker.py"), name, option],
         input=data, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
         cwd=ROOT, timeout=timeout, check=True, creationflags=subprocess.CREATE_NO_WINDOW,
         env={key: os.environ[key] for key in ["SystemRoot", "WINDIR"] if key in os.environ})
@@ -27,7 +27,9 @@ def document(url, resolver):
         data = child("network.py", resolver, url, 14)
         head, body = data.split(b"\n", 1)
         tls, mime = head.split(b"|")
-        if tls not in (b"TLSv1.2", b"TLSv1.3") or mime not in (b"text/plain", b"text/html"):
+        video = re.fullmatch(rb"https://www[.]youtube[.]com/(?:embed|shorts)/[A-Za-z0-9_-]{11}", url)
+        allowed = (b"application/json",) if video else (b"text/plain", b"text/html")
+        if tls not in (b"TLSv1.2", b"TLSv1.3") or mime not in allowed:
             return b"DENIED"
         page = child("extract.py", mime.decode("ascii"), url + b"\n" + body, 4)
         if not re.fullmatch(rb"[ -~]{1,5700}", page):

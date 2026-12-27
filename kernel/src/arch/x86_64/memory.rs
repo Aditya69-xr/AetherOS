@@ -169,6 +169,7 @@ pub(super) struct Space {
     pub root: PhysFrame,
     pub ip: u64,
     pub stack: u64,
+    pub input: u64,
     pages: alloc::vec::Vec<aether_memory::PhysicalFrame>,
 }
 
@@ -196,13 +197,13 @@ impl Memory {
         input: &[u8],
     ) -> Result<Space, &'static str> {
         let program = aether_memory::elf::text(image).ok_or("invalid worker ELF")?;
-        if slot >= 16 || input.len() > 96 {
+        if slot >= 16 || input.len() > 5820 {
             return Err("task limit");
         }
         let mut owned = Owned {
             offset,
             pool: &mut self.pool,
-            pages: alloc::vec::Vec::with_capacity(6),
+            pages: alloc::vec::Vec::with_capacity(8),
         };
         let direct = |f: PhysFrame| VirtAddr::new(offset) + f.start_address().as_u64();
         let mut fresh = || owned.allocate_frame().ok_or("task allocation");
@@ -221,11 +222,7 @@ impl Memory {
             direct(data)
                 .as_mut_ptr::<u8>()
                 .write_bytes(0, PAGE as usize);
-            core::ptr::copy_nonoverlapping(
-                input.as_ptr(),
-                direct(data).as_mut_ptr::<u8>(),
-                input.len(),
-            );
+
             &mut *dst
         };
         if !entries[64usize].is_unused() {
@@ -254,7 +251,28 @@ impl Memory {
                 .map_err(|_| "task mapping")?
                 .ignore();
         }
+        // Keep a guard page above the stack. Map user input separately,
+        // read-only and non-executable. A failed map releases every frame.
+        let input_base = stack + PAGE;
+        for (index, chunk) in input.chunks(PAGE as usize).enumerate() {
+            let frame = owned.allocate_frame().ok_or("input frame")?;
+            let page = Page::<Size4KiB>::containing_address(VirtAddr::new(
+                input_base + index as u64 * PAGE,
+            ));
+            // SAFETY: freshly allocated, exclusive frame. Clear the unused tail
+            // before making the mapping visible in this inactive private root.
+            unsafe {
+                let dst = direct(frame).as_mut_ptr::<u8>();
+                dst.write_bytes(0, PAGE as usize);
+                core::ptr::copy_nonoverlapping(chunk.as_ptr(), dst, chunk.len());
+                table
+                    .map_to(page, frame, user | Flags::NO_EXECUTE, &mut owned)
+                    .map_err(|_| "input mapping")?
+                    .ignore();
+            }
+        }
         Ok(Space {
+            input: input_base,
             root,
             ip,
             stack,

@@ -1,8 +1,12 @@
-param([switch]$PrepareOnly,[switch]$Reader,[switch]$Workspace)
+param([switch]$PrepareOnly,[switch]$Reader,[switch]$Workspace,[switch]$Uefi)
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 $exe=Join-Path $env:ProgramFiles 'Oracle\VirtualBox\VBoxManage.exe'
 $image=Join-Path $root 'target\aether\aether.img'
+if ($Uefi) {
+    if ($Workspace -or $Reader) { throw 'UEFI test uses a dedicated offline VM.' }
+    $image=Join-Path $root 'target\aether\aether-uefi.img'
+}
 if (!(Test-Path -LiteralPath $exe)) { throw 'Install Oracle VirtualBox 7 for Windows first.' }
 if (!(Test-Path -LiteralPath $image)) { throw 'Build Aether before creating the VM.' }
 function Invoke-AetherVBox {
@@ -11,6 +15,7 @@ function Invoke-AetherVBox {
 }
 $hash=(Get-FileHash -LiteralPath $image -Algorithm SHA256).Hash
 $name='Aether OS - '+$hash.Substring(0,10)
+if($Uefi){$name='Aether UEFI - '+$hash.Substring(0,10)}
 if($Workspace -and $Reader){throw 'Reader cannot mount a workspace disk.'}
 if($Workspace){$name='Aether Workspace - '+$hash.Substring(0,10)}
 if($Reader){ $name='Gxsink Reader - '+$hash.Substring(0,10) }
@@ -27,9 +32,13 @@ if (!(Test-Path -LiteralPath $marker)) {
     [IO.File]::Copy($image,$raw,$false)
     if((Get-FileHash $raw).Hash -ne $hash){throw 'Image changed while copying'}
     $file=[IO.File]::OpenWrite($raw)
-    try { if($file.Length -gt 16MB){throw 'Unexpected image size'}; $file.SetLength(16MB) } finally {$file.Dispose()}
+    try { if($file.Length -gt 16MB){throw 'Unexpected image size'}; if (!$Uefi) {$file.SetLength(16MB)} } finally {$file.Dispose()}
     Invoke-AetherVBox convertfromraw $raw $vdi --format VDI
     Invoke-AetherVBox modifyvm $id --memory 4096 --cpus 1 --graphicscontroller vboxvga --vram 32 --nic1 none --mouse ps2 --keyboard ps2 --boot1 disk --boot2 none --boot3 none --boot4 none --ioapic on --uart1 0x3f8 4 --uartmode1 disconnected --clipboard-mode disabled --drag-and-drop disabled --audio-enabled off --audio-in off --audio-out off --vrde off --recording off --clipboard-file-transfers disabled --rtc-use-utc off
+    if ($Uefi) {
+        Invoke-AetherVBox modifyvm $id --firmware efi64 --vram 4
+        Invoke-AetherVBox setextradata $id VBoxInternal2/EfiGraphicsResolution 1280x720
+    }
     Invoke-AetherVBox storagectl $id --name IDE --add ide --controller PIIX4
     Invoke-AetherVBox storageattach $id --storagectl IDE --port 0 --device 0 --type hdd --medium $vdi
     if($Workspace){
@@ -56,6 +65,7 @@ if ($info -notcontains 'memory=4096' -or $info -notcontains ('name="'+$name+'"')
 # Check host integration before every launch, including reused profiles.
 $required = @('uartmode1="disconnected"','uart3="off"','uart4="off"','lpt1="off"','lpt2="off"',
     'vrde="off"','audio_in="off"','clipboard_file_transfers="off"','recording_enabled="off"','usb="off"')
+if ($Uefi) { $required += 'firmware="EFI64"'; $required += 'vram=4' }
 if (!$Reader) { $required += 'uart2="off"' }
 foreach ($adapter in 1..8) { $required += ('nic'+$adapter+'="none"') }
 foreach ($setting in $required) {

@@ -13,7 +13,9 @@ ROOT = Path(__file__).resolve().parents[1]
 reader = runpy.run_path(str(ROOT / "reader/launch.py"))
 
 
-def check(live, long_page=False):
+def check(live, long_page=False, stress=False):
+    if stress and live:
+        raise ValueError("stress uses local fixtures only")
     pipe = "aether-" + uuid.uuid4().hex
     seen = []
     timing = []
@@ -26,6 +28,16 @@ def check(live, long_page=False):
 
     def handler(url, provider):
         seen.append(url)
+        if stress:
+            index = len(seen) - 1
+            want = expected if index == 0 else expected + f"/{index}".encode()
+            if url != want:
+                return b"DENIED"
+            payload = (b"TLSv1.3|Example Domain|" + b"Local test document. "*220 +
+                       b"|" + expected + f"/{index+1}".encode())
+            timing.append((time.perf_counter(), len(payload)))
+            done.set()
+            return payload
         if not live and url == expected + b"/two":
             return b"TLSv1.3|Second Page|Followed link."
         if url != expected:
@@ -42,9 +54,13 @@ def check(live, long_page=False):
         return payload
 
     args = reader["machine"]("cloudflare") + ["-display", "none", "-qmp", "pipe:" + pipe]
+    # Test only. Wait for COM1 boot acknowledgement before injecting keys.
+    # The user-facing launcher still discards this channel.
+    boot = output / (pipe + ".log")
+    args[args.index("null")] = "file:" + str(boot)
     vm = subprocess.Popen(args, cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                           creationflags=subprocess.CREATE_NO_WINDOW)
-    guard = threading.Timer(65, vm.kill)
+    guard = threading.Timer(420 if stress else 115, vm.kill)
     guard.start()
     try:
         deadline = time.monotonic() + 12
@@ -79,7 +95,16 @@ def check(live, long_page=False):
             assert "QMP" in json.loads(stream.readline())
             request("qmp_capabilities")
             threading.Thread(target=reader["bridge"], args=(vm, "cloudflare", handler, delivered), daemon=True).start()
-            time.sleep(10)
+            deadline = time.monotonic() + 55
+            while time.monotonic() < deadline:
+                status = boot.read_bytes() if boot.exists() else b""
+                if b"AETHER_FAIL" in status or vm.poll() is not None:
+                    raise RuntimeError(f"guest boot failed {status[-256:]!r}")
+                if b"AETHER_READY" in status:
+                    break
+                time.sleep(.2)
+            else:
+                raise TimeoutError(f"desktop not ready {status[-256:]!r}")
             capture("start")
             assert not seen
             key("ctrl-l")
@@ -109,6 +134,27 @@ def check(live, long_page=False):
             # Golden RGB from the visually checked, offline Example Domain fixture.
             if not long_page:
                 assert hashlib.sha256(title).hexdigest()=="4e7ffc6336ca8b280e8ec018b17cdc9fc5957eeea753edaa1f682b515ffb9735", hashlib.sha256(title).hexdigest()
+            if stress:
+                for index in range(1, 101):
+                    delivered.clear()
+                    key("1")
+                    assert len(seen) == index
+                    key("ret")
+                    if not delivered.wait(10) or len(timing) != index + 1:
+                        capture("stress-failure")
+                        raise RuntimeError(f"missing document {index}, requests={len(seen)}")
+                    # Let the previous repaint finish before selecting the next link.
+                    time.sleep(.15)
+                    if index % 20 == 0:
+                        print(index, "acknowledged navigations", flush=True)
+                capture("stress-final")
+                key("alt-w")
+                key("alt-g")
+                time.sleep(.5)
+                assert len(seen) == 101 and vm.poll() is None
+                assert b"AETHER_FAIL" not in boot.read_bytes()
+                print("PASS 101 offline documents, 100 link navigations, no extra requests")
+                return
             key("ctrl-t")
             key("ctrl-tab")
             time.sleep(.4)
@@ -139,7 +185,8 @@ def check(live, long_page=False):
         guard.cancel()
         vm.kill()
         vm.wait()
+        boot.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":
-    check("--live" in sys.argv, sys.argv[1:]==["--live","--long"])
+    check("--live" in sys.argv, sys.argv[1:]==["--live","--long"], "--stress" in sys.argv)

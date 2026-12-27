@@ -1,5 +1,7 @@
 # Aether OS 0.8.0 · Developer desktop preview
 
+See [M9 backend and M10 UEFI preview](docs/m10-progress.md) for test results, isolation boundaries and the hardware checklist.
+
 The [Gxsink native lab](docs/native-reader.md) runs a 4 GiB desktop and a separate 256 MiB Aether server on a private VirtualBox network. Run **Run-VirtualBox-Native-Lab.cmd**, press Ctrl+L, type **lab**, then press Enter. This test transfers a fixed text page. Public HTTPS still uses Run-VirtualBox-Reader.cmd and its Windows helper. Each new build gets an empty Workspace. Earlier Workspace VMs keep their files.
 
 Choose one Windows launcher. RAM-only launchers discard notes and layout on power-off. Do not save VM state for private sessions. Only Reader connects to websites, through a Windows helper.
@@ -7,6 +9,7 @@ Choose one Windows launcher. RAM-only launchers discard notes and layout on powe
 | Launcher | Display | Guest memory | Storage |
 | --- | --- | --- | --- |
 | **Run-VirtualBox.cmd** | 1280×720 | 4 GiB | Oracle VirtualBox, RAM only, offline |
+| **Run-VirtualBox-UEFI.cmd** | 1280×800 tested | 4 GiB | EFI64, RAM only, offline |
 | **Run-VirtualBox-Reader.cmd** | 1280×720 | 4 GiB | Gxsink text via Windows helper |
 | **Run-VirtualBox-Workspace.cmd** | 1280×720 | 4 GiB | Separate unencrypted workspace disk |
 | **Run-Reader.cmd** | 1600×900 | 4 GiB | RAM only, Windows HTTPS helper |
@@ -53,7 +56,7 @@ The Aether splash gives way to a working desktop in QEMU. Click inside the guest
 
 Type python, rust, example or youtube in the address bar. A shortcut tile previews the destination. Press Enter to request it. Reader supports up to four temporary tabs. Ctrl + T creates one, Ctrl + Tab switches and Ctrl + W closes the current tab. Alt + W discards every tab. Alt + B and Alt + F move back and forward one web document.
 
-Reader cannot play video. YouTube exceeded its document limit in testing. For video, **YouTube-on-Windows.cmd** separately opens Microsoft Edge InPrivate on the host. Windows, Edge and the site handle that session under their own policies. The guest cannot start it.
+For a YouTube title and channel preview press Ctrl + L, type **yt jNQXAC9IVRw** and press Enter. Use an exact 11-character video ID or a clean watch link without extra parameters. The Windows helper requests public metadata from YouTube. Video playback is unavailable inside Aether. For video, **YouTube-on-Windows.cmd** separately opens Microsoft Edge InPrivate on the host. Windows, Edge and the site handle that session under their own policies. The guest cannot start it.
 
 
 Run **Run-Reader.cmd** for Cloudflare encrypted DNS or `Run-Reader.cmd google` for Google. Press **Ctrl + L**, type `example.com` and press Enter. Scroll with PgUp/PgDn. Click a link or press its number to preview the destination, then Enter to request it. Alt + B goes back one document. Ctrl + I shows connection details. Alt + W closes Gxsink and drops navigation state. Closing does not cancel a request already sent.
@@ -98,7 +101,7 @@ All workspaces share a single temporary directory. Use absolute paths under `/tm
 
 Run-Aether.cmd keeps a 1 MiB virtual disk in `data/notes.img` beside this README. Back up that file with QEMU closed. Rebuilds leave it in place. Save each workspace's note separately. **Unsaved changes are lost when QEMU closes.** If the status says RAM only or Saved in RAM, that session has no persistent storage. Keep the original disk if a volume error occurs.
 
-There are three notes of up to 8,192 ASCII characters each. The input layout is US English. Files previews text documents and opens workspace notes. The disk is unencrypted and may contain previous versions. Keep sensitive data out of the preview. The terminal supports the built-ins above. The desktop and apps still share kernel privilege. Only the Gxsink typed-address checker and boot test tasks run in separate address spaces. An app bug can stop the entire guest.
+There are three notes of up to 8,192 ASCII characters each. The input layout is US English. Files previews text documents and opens workspace notes. The disk is unencrypted and may contain previous versions. Keep sensitive data out of the preview. The terminal supports the built-ins above. The desktop and apps still share kernel privilege. Gxsink address checks, document validation and boot test tasks run in separate address spaces. An app bug can stop the entire guest.
 
 ## Build and verify
 

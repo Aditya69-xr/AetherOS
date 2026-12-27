@@ -16,6 +16,42 @@ URL = "https://example.com"
 
 
 class Policy(unittest.TestCase):
+    def test_youtube_preview(self):
+        url = "https://www.youtube.com/embed/jNQXAC9IVRw"
+        mime = "application/json"
+        item = dict(type="video", provider_name="YouTube", title="Hello|\nWorld",
+                    author_name="Ada", html="<iframe src='https://bad.invalid'>",
+                    thumbnail_url="https://bad.invalid")
+        body = json.dumps(item).encode()
+        preview = view["extract"](url, mime, body)
+        self.assertTrue(preview.startswith("Hello World|YouTube preview"))
+        self.assertEqual(preview.count("|"), 1)
+        self.assertNotIn("bad.invalid", preview)
+        for address, raw in [(url + "a", body), (URL, body), (url, body + b" "*16384),
+                             (url, b'{"type":"other",'+body[1:]), (url, b"[]"),
+                             (url, json.dumps(dict(item, title=[])).encode())]:
+            with self.assertRaises(ValueError):
+                view["extract"](address, mime, raw)
+        doc = launcher["document"]
+        with patch.dict(doc.__globals__, child=MagicMock(return_value=b"TLSv1.3|application/json\n"+body)):
+            self.assertEqual(doc(URL.encode(), "google"), b"DENIED")
+
+    def test_mutated_video_metadata(self):
+        url = "https://www.youtube.com/shorts/jNQXAC9IVRw"
+        seed = json.dumps(dict(type="video", provider_name="YouTube", title="Hello",
+                               author_name="Sample", html="<iframe />")).encode()
+        rng = random.Random(913)
+        for _ in range(1000):
+            mutation = bytearray(seed)
+            position = rng.randrange(len(seed))
+            mutation[position:position+rng.randrange(4)] = rng.randbytes(rng.randrange(8))
+            try:
+                text = view["extract"](url, "application/json", bytes(mutation))
+            except ValueError:
+                continue
+            self.assertRegex(text, r"^[ -~]{1,300}$")
+            self.assertEqual(text.count("|"), 1)
+
     def test_addresses(self):
         self.assertEqual(net["policy"](URL), ("example.com", "/"))
         for bad in ["http://example.com", "file:///a", "https://127.0.0.1", "https://localhost",

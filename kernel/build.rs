@@ -1,6 +1,7 @@
 use std::{env, path::PathBuf, process::Command};
 fn main() {
-    for name in ["worker", "router", "init", "diagnostic"] {
+    println!("cargo:rerun-if-changed=../crates/memory/src/document.rs");
+    for name in ["document", "worker", "router", "init", "diagnostic"] {
         println!("cargo:rerun-if-changed=user/{name}.rs");
         println!("cargo:rerun-if-changed=user/worker.ld");
         let out = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join(format!("{name}.elf"));

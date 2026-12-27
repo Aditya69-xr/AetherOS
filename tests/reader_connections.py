@@ -5,6 +5,9 @@ import sys
 
 net = runpy.run_path(str(Path(__file__).resolve().parents[1] / "reader/network.py"))
 provider = sys.argv[1]
+youtube = sys.argv[2:] == ["--youtube"]
+site = "www.youtube.com" if youtube else "example.com"
+path = "/embed/jNQXAC9IVRw" if youtube else ""
 resolver = net["RESOLVERS"][provider][1]
 expected = [(resolver, 443)]
 seen = []
@@ -29,7 +32,7 @@ resolve = net["resolve"]
 
 
 def checked_resolve(ctx, chosen, host):
-    assert chosen == provider and host == "example.com" and not seen
+    assert chosen == provider and host == site and not seen
     ip = resolve(ctx, chosen, host)
     assert seen == expected
     expected.append((ip, 443))
@@ -37,7 +40,7 @@ def checked_resolve(ctx, chosen, host):
 
 
 fetch.__globals__["resolve"] = checked_resolve
-version, mime, page = fetch("https://example.com", provider)
+version, mime, page = fetch("https://" + site + path, provider)
 assert not violations and seen == expected
-assert version in ("TLSv1.2", "TLSv1.3") and b"Example Domain" in page
+assert version in ("TLSv1.2", "TLSv1.3") and (b"Me at the zoo" if youtube else b"Example Domain") in page
 print("PASS", provider, version, "one resolver connection and one HTTPS site connection")

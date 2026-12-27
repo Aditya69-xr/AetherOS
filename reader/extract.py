@@ -1,5 +1,6 @@
 """Bounded text-only extraction. No active content or URL loading."""
 import html.parser
+import json
 import re
 import sys
 from urllib.parse import urljoin, urlsplit, urldefrag
@@ -58,6 +59,26 @@ class Document(html.parser.HTMLParser):
 
 
 def extract(url, mime, data):
+    if mime == "application/json":
+        if len(data) > 16384 or not re.fullmatch(
+                r"https://www[.]youtube[.]com/(?:embed|shorts)/[A-Za-z0-9_-]{11}", url):
+            raise ValueError("metadata scope")
+
+        def unique(pairs):
+            result = dict(pairs)
+            if len(result) != len(pairs):
+                raise ValueError("duplicate field")
+            return result
+
+        item = json.loads(data.decode("utf-8"), object_pairs_hook=unique)
+        if (not isinstance(item, dict) or item.get("type") != "video" or
+                item.get("provider_name") != "YouTube" or
+                not all(isinstance(item.get(field), str) for field in ("title", "author_name"))):
+            raise ValueError("metadata")
+        title = clean(item["title"], 64) or "YouTube video"
+        author = clean(item["author_name"], 96) or "Unavailable"
+        return (f"{title}|YouTube preview   /   Channel: {author}   /   "
+                "Text only. Video and audio playback are unavailable in Aether.")
     text = data.decode("utf-8", errors="replace")
     doc = Document(url)
     if mime == "text/html":

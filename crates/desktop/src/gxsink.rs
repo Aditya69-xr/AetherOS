@@ -103,6 +103,24 @@ pub(super) struct Browser {
 pub(super) fn local(address: &str) -> Option<usize> {
     PAGES.iter().position(|p| p.0 == address)
 }
+// Convert only explicit, complete video IDs. Never forward a query string,
+// tracking suffix, credentials or an arbitrary destination to the helper.
+fn video_id(address: &str) -> Option<&str> {
+    let id = [
+        "yt ",
+        "https://www.youtube.com/watch?v=",
+        "https://youtube.com/watch?v=",
+        "https://youtu.be/",
+    ]
+    .iter()
+    .find_map(|prefix| address.strip_prefix(prefix))?;
+    (id.len() == 11
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')))
+    .then_some(id)
+}
+
 impl Browser {
     pub fn new(resolver: Option<&'static str>) -> Self {
         Self {
@@ -237,6 +255,11 @@ impl Browser {
                         && s.len() <= 88
                     {
                         s = format!("https://{s}")
+                    }
+                    if self.resolver.is_some() && self.resolver != Some(LAB) {
+                        if let Some(video) = video_id(&s) {
+                            s = format!("https://www.youtube.com/embed/{video}");
+                        }
                     }
                     let id = route(&s);
                     if let Some(i) = id.filter(|&i| PAGES.get(i).is_some_and(|p| p.0 == s)) {
@@ -463,7 +486,7 @@ impl Browser {
                 0 => (
                     "Read the web",
                     [
-                        "Ctrl + L    Type python, rust, example, youtube or an HTTPS address.",
+                        "Ctrl + L    Enter an HTTPS address or yt VIDEO_ID for a YouTube title.",
                         "Only public text pages load. No scripts, sign-ins or cookies.",
                         if provider == "Google" {
                             "Encrypted DNS via Google. Sites see your IP address."

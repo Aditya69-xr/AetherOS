@@ -38,6 +38,39 @@ try {
         $reason=if($index -lt 8){'Unsupported image format'}else{'Invalid signature'}
         Assert-AetherRejected $changed $reason
     }
+    $stage=Join-Path $root ('target/stage-'+[guid]::NewGuid())
+    [void][IO.Directory]::CreateDirectory($stage)
+    $current=Join-Path $stage 'current.pkg'
+    function Assert-StageDenied([byte[]]$Candidate,[uint64]$Floor) {
+        $before=if([IO.File]::Exists($current)){(Get-FileHash $current).Hash}
+        try { $null=Update-AetherStagedPackage $stage $Candidate $Floor $trust }
+        catch {
+            $after=if([IO.File]::Exists($current)){(Get-FileHash $current).Hash}
+            if ($before -ne $after) {throw 'Rejected update changed state'}
+            return
+        }
+        throw 'Unexpected staging success'
+    }
+    try {
+        Assert-StageDenied $p 8
+        $initial=New-AetherImagePackage $sample 8 $issuer
+        [IO.File]::WriteAllBytes($current,$initial)
+        Assert-StageDenied $p 9
+        Assert-StageDenied (New-AetherImagePackage $sample 10 $other) 8
+        $held=[IO.File]::Open((Join-Path $stage 'stage.lock'),'OpenOrCreate','ReadWrite','None')
+        try { Assert-StageDenied $p 8 } finally { $held.Dispose() }
+        if ((Update-AetherStagedPackage $stage $p 8 $trust) -ne 9) {throw 'Staging failed'}
+        Assert-StageDenied $p 8
+        Assert-StageDenied $initial 8
+        if ((Read-AetherImagePackage ([IO.File]::ReadAllBytes($current)) 8 $trust).Generation -ne 9) {throw 'Bad staged version'}
+        [IO.File]::WriteAllBytes($current,$changed)
+        Assert-StageDenied (New-AetherImagePackage $sample 10 $issuer) 8
+        'PASS offline staged replacement, missing and corrupted state, lock, minimum and replay'
+    } finally {
+        [IO.File]::Delete($current)
+        [IO.File]::Delete((Join-Path $stage 'stage.lock'))
+        [IO.Directory]::Delete($stage)
+    }
     'PASS image round trip, old and repeated versions, wrong key, length and 136 mutation checks'
 } finally {
     $issuer.Dispose()

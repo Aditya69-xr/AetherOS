@@ -134,29 +134,60 @@ pub fn route(
     address: &str,
 ) -> Option<usize> {
     const ROUTER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/router.elf"));
+    if address.len() > 96 {
+        return None;
+    }
+    match isolated(memory, offset, selectors, 8, ROUTER, address.as_bytes()) {
+        Some(Exit::Code(id @ 1..=7)) => Some(id as usize - 1),
+        _ => None,
+    }
+}
+
+/// A different process and private root for each completed document.
+/// The caller chooses the expected protocol, never the wire data.
+pub fn document(
+    memory: &mut Memory,
+    offset: u64,
+    selectors: (u16, u16),
+    data: &str,
+    lab: bool,
+) -> bool {
+    const CHECKER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/document.elf"));
+    isolated(memory, offset, selectors, 14, CHECKER, data.as_bytes())
+        == Some(Exit::Code(if lab { 2 } else { 1 }))
+}
+
+fn isolated(
+    memory: &mut Memory,
+    offset: u64,
+    selectors: (u16, u16),
+    pid: u64,
+    image: &[u8],
+    input: &[u8],
+) -> Option<Exit> {
     x86_64::instructions::interrupts::without_interrupts(|| {
-        let space = memory.load(offset, 7, ROUTER, address.as_bytes()).ok()?;
+        let space = memory.load(offset, pid - 1, image, input).ok()?;
         let mut context = Context {
             ip: space.ip,
             sp: space.stack - 8,
             cs: selectors.0.into(),
             ss: selectors.1.into(),
             flags: 0x202,
-            di: space.stack - 4096,
+            di: space.input,
             ..Context::default()
         };
-        context.remaining[0] = address.len() as u64; // RSI
+        context.remaining[0] = input.len() as u64; // RSI
         let mut task = Task {
             space,
             context,
-            pid: 8,
+            pid,
             slices: 0,
         };
-        let mut page = None;
+        let mut result = None;
         for _ in 0..8 {
             match task.step() {
                 Ok(None) => continue,
-                Ok(Some(Exit::Code(id @ 1..=7))) => page = Some(id as usize - 1),
+                Ok(Some(exit)) => result = Some(exit),
                 _ => (),
             }
             break;
@@ -164,7 +195,7 @@ pub fn route(
         memory
             .reap(offset, task.space)
             .unwrap_or_else(|s| crate::fail(s));
-        page
+        result
     })
 }
 
@@ -269,6 +300,24 @@ pub(super) fn check(
         if result != Some(Exit::Trap(vector)) {
             return Err("exception containment");
         }
+    }
+    for (pid, bits) in [(15, 7), (16, 21)] {
+        let address = aether_memory::elf::ENTRY + (pid - 1) * 0x10000 + 4 * 4096;
+        if isolated(memory, offset, selectors, pid, ELF, &[0xcc])
+            != Some(Exit::Fault(bits, address))
+        {
+            return Err("input permission check");
+        }
+    }
+    let mut large = alloc::string::String::from("TLSv1.3|A|");
+    large.push_str(&"x".repeat(4800));
+    if !document(memory, offset, selectors, &large, false)
+        || document(memory, offset, selectors, "TLSv1.3|A|B|http://bad", false)
+        || document(memory, offset, selectors, "GX-LAB/1 3 A|B", false)
+        || !document(memory, offset, selectors, "GX-LAB/1 3 A|B", true)
+        || document(memory, offset, selectors, "TLSv1.2|A|B", true)
+    {
+        return Err("isolated document check");
     }
     init_services(memory, offset, selectors)?;
     if finished != 127 || memory.free() != before {

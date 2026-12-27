@@ -17,6 +17,10 @@ fn out(offset: u16, b: u8) {
     // SAFETY: as above. DLAB is clear before unmasking the UART IRQ.
     unsafe { Port::<u8>::new(PORT + offset).write(b) }
 }
+pub(super) fn queued() -> bool {
+    READ.load(Relaxed) != WRITE.load(Acquire)
+}
+
 pub(super) fn drain() {
     for _ in 0..64 {
         if input(5) & 1 == 0 {
@@ -92,7 +96,7 @@ impl Channel {
         super::devices::enable_reader_irq();
         Some(Self::default())
     }
-    pub fn poll(&mut self, desk: &mut desktop::Desktop) {
+    pub fn poll(&mut self, desk: &mut desktop::Desktop, mut validate: impl FnMut(&str) -> bool) {
         let now = super::devices::ticks();
         let protocol = if self.batch { "GX3" } else { "GX4" };
         // Catch a byte if the PIC coalesced receive edges during a repaint.
@@ -108,7 +112,8 @@ impl Channel {
                 let mut accepted = false;
                 if let Some((id, _)) = self.pending {
                     if let Some(data) = self.line.strip_prefix(&format!("{protocol} {id} ")) {
-                        let content = desktop::reader_payload(data).filter(|_| !self.invalid);
+                        let content = desktop::reader_payload(data)
+                            .filter(|text| !self.invalid && validate(text));
                         self.invalid = content.is_none();
                         desk.receive_page(id, content.unwrap_or(""));
                         self.pending = None;

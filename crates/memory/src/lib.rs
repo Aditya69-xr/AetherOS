@@ -1,6 +1,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+pub mod document;
 pub mod elf;
 pub mod service;
 pub const PAGE: u64 = 4096;
