@@ -4,7 +4,7 @@ $root=Split-Path -Parent $PSScriptRoot
 Invoke-AetherEnvironment $root {
     $q=Find-AetherQemu
     $cargo=Join-Path $sysroot 'bin\cargo.exe'
-    Invoke-AetherNative $cargo build --offline --locked --release -p kernel --bin netcheck --features network-lab --target x86_64-unknown-none
+    Invoke-AetherNative $cargo build --locked --release -p kernel --bin netcheck --features network-lab --target x86_64-unknown-none
     Invoke-AetherNative $cargo build --offline --locked --release -p xtask
     $dir="$root\target\link-lab"
     $target="$dir\target\x86_64-unknown-none\release"

@@ -1,4 +1,4 @@
-"""Optional Windows QEMU comparison. Supply the archived 0.7 BIOS image.
+"""Optional Windows QEMU comparison. Supply the archived 0.7 or 0.8 BIOS image.
 Run with Python 3.11+ from the repository after building the current image.
 No personal disks or host-facing sockets. A temporary directory holds captures.
 """
@@ -21,7 +21,7 @@ def measure(image, drag=False):
         folder = Path(tmp)
         vm = subprocess.Popen([
             QEMU, "-display", "none", "-machine", "pc", "-smp", "1",
-            "-accel", "tcg", "-m", "1024M" if image != CURRENT else "4096M", "-vga", "std", "-nic", "none",
+            "-accel", "tcg", "-m", "4096M", "-vga", "std", "-nic", "none",
             "-fw_cfg", "name=opt/aether/display,string=9",
             "-no-reboot", "-monitor", "none", "-serial", "file:boot.log",
             "-parallel", "none", "-qmp", "stdio",
@@ -113,9 +113,9 @@ def measure(image, drag=False):
 
 if __name__ == "__main__":
     previous = Path(sys.argv[1]).resolve(strict=True)
-    if hashlib.sha256(previous.read_bytes()).hexdigest() != OLD_HASH:
-        raise ValueError("expected archived 0.7 image")
-    for version, path in [("0.7", previous), ("0.8", CURRENT)]:
+    versions = {OLD_HASH: "0.7", "1a126e182be66bf7bd2e17b72b16b301f8d658a34eb6d52e59605806ab9f776c": "0.8"}
+    baseline = versions[hashlib.sha256(previous.read_bytes()).hexdigest()]
+    for version, path in [(baseline, previous), ("current", CURRENT)]:
         drag = "--drag" in sys.argv
         values = measure(path, drag)
         print(version, "Drag" if drag else "Enter", "to changed PPM (ms)", values, "median", statistics.median(values), flush=True)

@@ -178,6 +178,8 @@ pub struct Desktop {
     dirty: bool,
     area: Option<Rect>,
     moved: Option<(Rect, Rect)>,
+    unchanged: Vec<bool>,
+    overlap: Rect,
     pending_layout: Option<String>,
     status: &'static str,
 }
@@ -223,6 +225,8 @@ impl Desktop {
             dirty: true,
             area: None,
             moved: None,
+            unchanged: alloc::vec![false;h as usize],
+            overlap: Rect::default(),
             pending_layout: None,
             status: "",
         }
@@ -271,6 +275,41 @@ impl Desktop {
             }
         }
     }
+    /// Emit bands for the latest region, omitting only pixels compared equal
+    /// in the back buffer. Never read from the virtual video device.
+    pub fn scanout(&self, area: Rect, mut emit: impl FnMut(Rect)) {
+        let mid = area.intersect(self.overlap);
+        if mid.w == 0 || mid.h == 0 {
+            emit(area);
+            return;
+        }
+        let mut start = area.y;
+        let mut y = mid.y;
+        while y < mid.y + mid.h {
+            if !self.unchanged[y as usize] {
+                y += 1;
+                continue;
+            }
+            let top = y;
+            while y < mid.y + mid.h && self.unchanged[y as usize] {
+                y += 1;
+            }
+            if top > start {
+                emit(rect(area.x, start, area.w, top - start));
+            }
+            emit(rect(area.x, top, mid.x - area.x, y - top));
+            emit(rect(
+                mid.x + mid.w,
+                top,
+                area.x + area.w - mid.x - mid.w,
+                y - top,
+            ));
+            start = y;
+        }
+        if start < area.y + area.h {
+            emit(rect(area.x, start, area.w, area.y + area.h - start));
+        }
+    }
     pub fn pixels(&self) -> &[u32] {
         &self.canvas.data
     }
@@ -289,6 +328,7 @@ impl Desktop {
         }
     }
     pub fn redraw(&mut self, stats: Stats) -> Damage {
+        self.overlap = Rect::default();
         let clock = self.stats.seconds != stats.seconds;
         self.stats = stats;
         if self.date_open && clock {
@@ -730,7 +770,7 @@ impl Desktop {
                 if !browser.click(self.w, self.h, self.x, self.y) {
                     self.close_browser()
                 }
-                self.dirty = true;
+                self.refresh(gxsink::window(self.w, self.h).inset(-19));
             }
             return;
         }

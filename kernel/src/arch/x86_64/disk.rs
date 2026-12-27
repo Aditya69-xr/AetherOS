@@ -17,7 +17,17 @@ fn delay() {
     }
 }
 fn wait(data: bool) -> Result<()> {
-    for _ in 0..200_000 {
+    // Host flush latency can exceed a fixed number of emulated port reads.
+    // Poll briefly for the usual fast path, then yield until an IRQ (100 Hz
+    // timer or input). Bound the wait even when timer interrupts are masked.
+    let start = super::devices::ticks();
+    for poll in 0..200_000 {
+        if poll > 0 && poll % 512 == 0 && x86_64::instructions::interrupts::are_enabled() {
+            if super::devices::ticks().wrapping_sub(start) >= 200 {
+                break;
+            }
+            x86_64::instructions::hlt();
+        }
         let s = read8(0x1f7);
         if s == 0 || s == 255 {
             return Err("no notes device");

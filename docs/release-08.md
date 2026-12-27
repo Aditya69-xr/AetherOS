@@ -1,5 +1,7 @@
 # Aether 0.8.0
 
+See [M8 progress](m8-progress.md) for changes after this release and the new image hash.
+
 ## Desktop
 
 The default VirtualBox profile and the QEMU private, persistent, Reader and Full HD profiles now request 4 GiB. The physical frame bitmap covers addresses up to 8 GiB to include RAM mapped above the PCI gap. The kernel heap is 48 MiB. A 4 MiB boot stack accommodates the early bitmap.

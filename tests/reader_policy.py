@@ -69,6 +69,28 @@ class Policy(unittest.TestCase):
         with self.assertRaises(ValueError):
             net["unique_fields"]([("Status",0),("Status",1)])
 
+    def test_dns_types_and_names(self):
+        resolve = net["resolve"]
+        q = dict(type=1, name="example.com.")
+        a = dict(type=1, name="cdn.example.com.", data="1.1.1.1")
+        alias = dict(type=5, name="EXAMPLE.COM.", data="CDN.Example.com")
+
+        def lookup(question, *records):
+            raw = json.dumps(dict(Question=[question], Status=0, TC=False, Answer=records))
+            with patch.dict(resolve.__globals__, get=lambda *args: (None, None, raw)):
+                return resolve(None, "cloudflare", "example.com")
+
+        self.assertEqual(lookup(q, alias, a), "1.1.1.1")
+        for value in [True, 1.0, "1", None]:
+            with self.assertRaises(ValueError):
+                lookup(dict(q, type=value), alias, a)
+            with self.assertRaises(ValueError):
+                lookup(q, alias, dict(a, type=value))
+        for value in ["example.com..", ".example.com", "a..b", "x"*64, "a/b",
+                      "a\x00.b", "a.\u212a", None, 123]:
+            with self.assertRaises(ValueError):
+                lookup(q, dict(alias, data=value), dict(a, name=value))
+
     def test_trust(self):
         ctx = net["context"]()
         self.assertTrue(ctx.check_hostname)

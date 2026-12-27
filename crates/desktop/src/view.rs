@@ -8,13 +8,40 @@ impl Desktop {
     // Reuse an unchanged topmost opaque surface. The cursor lives only in
     // scanout. Traverse bottom-up for downward moves to protect unread rows.
     pub(super) fn move_surface(&mut self, area: Rect, from: Rect, to: Rect) {
+        // Compare before overwriting each destination. The copy order keeps
+        // every source row intact even for overlapping diagonal movements.
+        let mid = from.intersect(to).inset(16);
+        if mid.w >= 128 && mid.h > 0 {
+            self.overlap = mid;
+        }
         for i in 0..from.h {
             let row = if to.y > from.y { from.h - 1 - i } else { i };
             let src = ((from.y + row) * self.w + from.x) as usize;
             let dst = ((to.y + row) * self.w + to.x) as usize;
-            self.canvas
-                .data
-                .copy_within(src..src + from.w as usize, dst);
+            let y = to.y + row;
+            let data = &mut self.canvas.data;
+            if self.overlap.w > 0 && y >= mid.y && y < mid.y + mid.h {
+                let x = (mid.x - to.x) as usize;
+                let end = x + mid.w as usize;
+                let same = data[src + x..src + end] == data[dst + x..dst + end];
+                self.unchanged[y as usize] = same;
+                if same {
+                    // Skip equal pixels in RAM as well as on scanout.
+                    // Preserve unread pixels on long horizontal moves.
+                    let left = (src..src + x, dst);
+                    let right = (src + end..src + from.w as usize, dst + end);
+                    let spans = if dst > src {
+                        [right, left]
+                    } else {
+                        [left, right]
+                    };
+                    for (range, target) in spans {
+                        data.copy_within(range, target);
+                    }
+                    continue;
+                }
+            }
+            data.copy_within(src..src + from.w as usize, dst);
         }
         self.translating = self.lower_valid;
         for r in [
@@ -37,7 +64,7 @@ impl Desktop {
         // shadows, inactive windows and window borders on the input path.
         if let Some(browser) = &self.browser {
             let b = gxsink::window(w, h);
-            if damage.intersect(b.inset(16)) == damage {
+            if damage.intersect(b.inset(10)) == damage {
                 browser.draw(c, self.tabs.len() + 1);
                 c.reset();
                 return;

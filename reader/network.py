@@ -101,6 +101,16 @@ def unique_fields(pairs):
     return result
 
 
+def dns_name(raw):
+    if type(raw) is not str or not raw.isascii():
+        raise ValueError("invalid DNS name")
+    name = raw.removesuffix(".").lower()
+    if len(name) > 253 or any(not re.fullmatch(r"[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?", label)
+                              for label in name.split(".")):
+        raise ValueError("invalid DNS label")
+    return name
+
+
 def resolve(ctx, provider, host):
     name, ip, path = RESOLVERS[provider]
     _, _, body = get(ctx, name, ip, f"{path}?name={host}&type=A", "application/dns-json" if provider == "cloudflare" else "application/json", 16384)
@@ -108,20 +118,26 @@ def resolve(ctx, provider, host):
     questions = data["Question"]
     if (type(data["Status"]) is not int or data["Status"] != 0 or data["TC"] is not False or
             not isinstance(questions, list) or len(questions) != 1 or
-            questions[0]["type"] != 1 or questions[0]["name"].lower().rstrip(".") != host):
+            not isinstance(questions[0], dict) or type(questions[0].get("type")) is not int or
+            questions[0]["type"] != 1 or dns_name(questions[0].get("name")) != host):
         raise ValueError("resolver failure")
     owner = host
     answers = data["Answer"]
     if not isinstance(answers, list) or len(answers) > 128:
         raise ValueError("invalid DNS answer set")
+    owners = {}
+    for record in answers:
+        if not isinstance(record, dict) or type(record.get("type")) is not int:
+            raise ValueError("invalid DNS record")
+        owners.setdefault(dns_name(record.get("name")), []).append(record)
     visited = set()
     for _ in range(9):
         if owner in visited:
             raise ValueError("DNS alias cycle")
         visited.add(owner)
-        records = [r for r in answers if r["name"].lower().rstrip(".") == owner]
+        records = owners.get(owner, [])
         addresses = [public(r["data"]) for r in records if r["type"] == 1]
-        aliases = [r["data"].lower().rstrip(".") for r in records if r["type"] == 5]
+        aliases = [dns_name(r.get("data")) for r in records if r["type"] == 5]
         if addresses and aliases:
             raise ValueError("ambiguous DNS owner")
         if addresses:

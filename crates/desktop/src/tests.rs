@@ -376,6 +376,61 @@ fn gxsink_and_terminal_clipping_match_full_repaint() {
     assert!(d.browser.is_none());
 }
 #[test]
+fn reader_scroll_and_address_updates_are_local_and_pixel_exact() {
+    use Key::*;
+    for (w, h) in [(640, 400), (1280, 720), (1600, 900), (1920, 1080)] {
+        let mut d = Desktop::new(w, h, Stats::default());
+        d.enable_reader("Cloudflare");
+        d.key(Ctrl(b'l'));
+        for b in b"example.com" {
+            d.key(Text(*b));
+        }
+        d.key_with_router(Enter, |_| Some(5));
+        let (id, _) = d.take_request().unwrap();
+        d.receive_page(
+            id,
+            &format!(
+                "TLSv1.3|Title|{}|https://example.com/a",
+                "sample document ".repeat(280)
+            ),
+        );
+        d.redraw(Stats::default());
+        for k in [
+            PgDown,
+            Down,
+            Up,
+            PgUp,
+            Text(b'1'),
+            Esc,
+            Ctrl(b'l'),
+            Text(b'a'),
+            Back,
+            Esc,
+        ] {
+            let prior = d.pixels().to_vec();
+            d.key(k);
+            let Damage::Region(area) = d.redraw(Stats::default()) else {
+                panic!("expected partial update")
+            };
+            let r = gxsink::window(w, h);
+            assert!(area.w * area.h < r.w * r.h * 3 / 5);
+            for (i, (&old, &new)) in prior.iter().zip(d.pixels()).enumerate() {
+                if old != new {
+                    assert!(
+                        area.contains(i as i32 % w, i as i32 / w),
+                        "outside {area:?} on {k:?}"
+                    );
+                }
+            }
+            let partial = d.pixels().to_vec();
+            d.dirty = true;
+            d.redraw(Stats::default());
+            assert!(partial == d.pixels(), "{w}x{h} {k:?}");
+            assert!(d.take_request().is_none());
+        }
+    }
+}
+#[test]
 fn reader_requires_ram_and_ignores_stale_replies() {
     let mut d = Desktop::new(1600, 900, Stats::default());
     d.spaces[0].note.persistent = true;
@@ -508,12 +563,44 @@ fn cached_drags_are_pixel_exact() {
             buttons: 1,
         });
         d.redraw(Stats::default());
-        for (dx, dy) in [(54, 32), (-32, 20), (-40, -67), (200, 45), (-480, -300)] {
+        for (dx, dy) in [
+            (12, 0),
+            (-12, 0),
+            (54, 32),
+            (-32, 20),
+            (-40, -67),
+            (200, 45),
+            (-480, -300),
+        ] {
             for _ in 0..2 {
                 d.motion(Motion { dx, dy, buttons: 1 });
             }
             assert!(d.moved.is_some());
-            d.redraw(Stats::default());
+            let mut output = d.pixels().to_vec();
+            let Damage::Region(area) = d.redraw(Stats::default()) else {
+                panic!("expected local damage")
+            };
+            let mut sent = 0;
+            d.scanout(area, |band| {
+                assert_eq!(band.intersect(area), band);
+                sent += band.w * band.h;
+                for y in band.y..band.y + band.h {
+                    let start = (y * d.w + band.x) as usize;
+                    let line = start..start + band.w as usize;
+                    output[line.clone()].copy_from_slice(&d.pixels()[line]);
+                }
+            });
+            assert_eq!(
+                output.iter().zip(d.pixels()).position(|(a, b)| a != b),
+                None
+            );
+            if dx == 12 {
+                assert!(
+                    sent < area.w * area.h * 3 / 4,
+                    "{app}: {sent}/{}",
+                    area.w * area.h
+                );
+            }
             let cached = d.pixels().to_vec();
             d.dirty = true;
             d.redraw(Stats::default());

@@ -168,7 +168,15 @@ impl Browser {
     }
     pub fn damage(&self, w: i32, h: i32, k: Key) -> Rect {
         let r = window(w, h);
-        if self.edit.is_some() && matches!(k, Key::Text(_) | Key::Back) {
+        let page = self.remote.is_some() && !self.details && !self.blocked;
+        if page && self.edit.is_none() && matches!(k, Key::PgDown | Key::PgUp | Key::Down | Key::Up)
+        {
+            // Only the wrapped text and position indicator can change.
+            rect(r.x + 190, r.y + 206, r.w - 212, r.h - 216)
+        } else if (self.edit.is_some() && matches!(k, Key::Text(_) | Key::Back))
+            || (page && matches!(k, Key::Ctrl(b'l') | Key::Text(b'1'..=b'6')))
+            || (page && self.edit.is_some() && k == Key::Esc)
+        {
             addr(r)
         } else {
             r.inset(-19)
@@ -372,6 +380,10 @@ impl Browser {
         c.clip = clip;
         if self.edit.is_none() {
             c.text(bar.x + bar.w - 69, bar.y + 8, "Ctrl + L", BOLD, DIM);
+        }
+        // Address edits never require rewrapping the current document.
+        if clip.intersect(bar) == clip {
+            return;
         }
         c.fill(rect(r.x + 1, r.y + 94, r.w - 2, 1), EDGE);
         c.fill(rect(r.x + 168, r.y + 95, 1, r.h - 96), EDGE);

@@ -35,6 +35,8 @@ Reader adds four temporary tabs, a one-step web forward action, address aliases 
 
 Live guest tests loaded Example Domain and Python.org. The Rust book also returned readable text to the helper. YouTube's response exceeded the 512 KiB limit. The shortcut cannot play videos. The separate YouTube-on-Windows.cmd opens a fixed address in Edge InPrivate only when launched by the Windows user. Edge has separate network and privacy behavior. No guest command invokes it.
 
+The following describes the original 0.7 test. See the [updated TCP test](m8-progress.md) for the current command.
+
 A separate bare-metal Rust test target implements a bounded NE2000 transmit and receive path. Run `./tests/network-lab.ps1` after setup. It creates a separate image under target/link-lab and uses [QEMU restricted user networking](https://www.qemu.org/docs/master/system/invocation.html) with IPv6 off and no forwarding. The guest exchanges one ARP request and reply with the virtual gateway. The capture test checks both frame bodies and rejects additional traffic. This is local Ethernet only. Neither that adapter nor the test image is part of the normal desktop. Native internet still needs an isolated network service, IP and TCP, a trusted time source, secure entropy, audited TLS and certificate maintenance. A maintained rendering engine and enforceable site isolation are required before enabling active content.
 
 ## Verification

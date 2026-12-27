@@ -1,5 +1,7 @@
 # Aether OS 0.8.0 · Developer desktop preview
 
+This [M8 development build](docs/m8-progress.md) reduces redraws and adds an isolated native TCP test. The desktop still uses the Windows helper for HTTPS text. The new VirtualBox Workspace starts with a fresh disk. Existing work remains in the earlier VM.
+
 Choose one Windows launcher. RAM-only launchers discard notes and layout on power-off. Do not save VM state for private sessions. Only Reader connects to websites, through a Windows helper.
 
 | Launcher | Display | Guest memory | Storage |

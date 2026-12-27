@@ -84,6 +84,11 @@ The dedicated Cargo cache after the 0.3.0 build includes host tools and nested B
 | spin-0.9.8 | MIT |
 | spinning_top-0.2.5 | MIT/Apache-2.0 |
 | stable_deref_trait-1.2.0 | MIT/Apache-2.0 |
+| stable_deref_trait-1.2.1 | MIT OR Apache-2.0 |
+| smoltcp-0.14.0 | 0BSD |
+| managed-0.8.0 | 0BSD |
+| heapless-0.9.4 | MIT OR Apache-2.0 |
+| hash32-0.3.1 | MIT OR Apache-2.0 |
 | syn-2.0.117 | MIT OR Apache-2.0 |
 | syn-2.0.119 | MIT OR Apache-2.0 |
 | syn-3.0.10 | MIT OR Apache-2.0 |

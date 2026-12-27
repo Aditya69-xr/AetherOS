@@ -164,7 +164,14 @@ fn boot(info: &'static mut BootInfo) -> ! {
                 })
             }
             if let Some(disk) = notebook.as_mut() {
-                desk.save_pending(|id, text| disk.save(id, text).is_ok());
+                desk.save_pending(|id, text| match disk.save(id, text) {
+                    Ok(()) => true,
+                    Err(reason) => {
+                        // Fixed driver errors only. Never log file contents or names.
+                        let _ = writeln!(Serial, "SAVE_FAILED {reason}");
+                        false
+                    }
+                });
             }
         }
         if let Some(reader) = channel.as_mut() {
@@ -181,13 +188,15 @@ fn boot(info: &'static mut BootInfo) -> ! {
         match desk.redraw(current) {
             desktop::Damage::Full => screen.present(desk.pixels(), None, next),
             desktop::Damage::Region(r) => {
-                screen.update_area(
-                    desk.pixels(),
-                    r.x as usize,
-                    r.y as usize,
-                    r.w as usize,
-                    r.h as usize,
-                );
+                desk.scanout(r, |band| {
+                    screen.update_area(
+                        desk.pixels(),
+                        band.x as usize,
+                        band.y as usize,
+                        band.w as usize,
+                        band.h as usize,
+                    );
+                });
                 screen.update_clock(desk.pixels());
                 screen.present(desk.pixels(), Some(pos), next);
             }
