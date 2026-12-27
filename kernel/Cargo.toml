@@ -20,3 +20,8 @@ network-lab = ["dep:smoltcp"]
 name = "netcheck"
 path = "src/bin/netcheck.rs"
 required-features = ["network-lab"]
+
+[[bin]]
+name = "pcnetcheck"
+path = "src/bin/pcnetcheck.rs"
+required-features = ["network-lab"]

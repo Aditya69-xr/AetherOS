@@ -24,7 +24,11 @@ impl Scene {
         desk.load_notes(if trial == 0 {
             [None, None, None]
         } else {
-            [Some("Aether".into()), None, Some("z".into())]
+            [
+                Some("Aether".into()),
+                Some("build".into()),
+                Some("z".into()),
+            ]
         });
         desk.mount_home(if trial > 0 {
             Some("HOME1\nx 3\nok\n")
@@ -98,6 +102,9 @@ impl Scene {
         self.key(m, "ret", Key::Enter)
     }
     pub fn check_focus(&mut self, m: &mut Monitor, name: &str) -> Result<()> {
+        self.key(m, "alt-2", Key::Alt(b'2'))?;
+        self.key(m, "alt-n", Key::Alt(b'n'))?;
+        self.check(m, &format!("{name}-build-restored"))?;
         self.key(m, "alt-3", Key::Alt(b'3'))?;
         self.check(m, &format!("{name}-focus"))?;
         self.key(m, "alt-t", Key::Alt(b't'))?;
@@ -166,6 +173,14 @@ impl Scene {
             self.point(m, x + w - 62, y + h - 24, buttons)?
         }
         self.check(m, &format!("{name}-saved"))?;
+        self.key(m, "alt-2", Key::Alt(b'2'))?;
+        self.key(m, "alt-n", Key::Alt(b'n'))?;
+        self.key(m, "ctrl-a", Key::Ctrl(b'a'))?;
+        for &b in b"build" {
+            self.key(m, &(b as char).to_string(), Key::Text(b))?;
+        }
+        self.key(m, "ctrl-s", Key::Ctrl(b's'))?;
+        self.check(m, &format!("{name}-build-saved"))?;
         self.key(m, "alt-3", Key::Alt(b'3'))?;
         self.key(m, "z", Key::Text(b'z'))?;
         self.key(m, "ctrl-s", Key::Ctrl(b's'))?;

@@ -16,6 +16,7 @@ reader = runpy.run_path(str(ROOT / "reader/launch.py"))
 def check(live, long_page=False):
     pipe = "aether-" + uuid.uuid4().hex
     seen = []
+    timing = []
     done = threading.Event()
     delivered=threading.Event()
     output = ROOT / "target/aether"
@@ -33,6 +34,9 @@ def check(live, long_page=False):
             payload = reader["document"](url, provider)
         else:
             payload = b"TLSv1.3|Example Domain|Local test document.|https://example.com/two"
+        if not live:
+            payload = payload.replace(b"Local test document.", b"Local test document. " * 220)
+        timing.append((time.perf_counter(), len(payload)))
         if (long_page and payload.startswith(b"TLSv1.") and len(payload)>1000) or b"|Example Domain|" in payload:
             done.set()
         return payload
@@ -83,13 +87,16 @@ def check(live, long_page=False):
                 key("dot" if ch == "." else ch)
             capture("typed")
             assert not seen
-            key("ret")
+            result = request("human-monitor-command", **{"command-line": "sendkey ret 25"})
+            assert not result
             if not done.wait(19):
                 capture("error")
                 raise RuntimeError(f"reader did not get page, requests={len(seen)}")
             if not delivered.wait(22):
                 capture("timeout")
                 raise RuntimeError("guest failed to acknowledge page")
+            print("First reply", timing[0][1], "bytes in",
+                  round(1000*(time.perf_counter()-timing[0][0]),1), "ms", flush=True)
             time.sleep(.6)
             # Compare title ink to the known pixel bounds of Example Domain.
             ppm=output/(prefix+"-screen.ppm")

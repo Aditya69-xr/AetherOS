@@ -8,6 +8,7 @@ pub mod input;
 mod paint;
 mod ramfs;
 mod reader;
+pub use reader::reader_payload;
 mod session;
 mod terminal;
 use terminal::Terminal;

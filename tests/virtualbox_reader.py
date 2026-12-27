@@ -14,6 +14,7 @@ started=threading.Event()
 ready=threading.Event()
 delivered=threading.Event()
 seen=[]
+timing=[]
 failures=[]
 output=root/"target/vbox"
 output.mkdir(parents=True,exist_ok=True)
@@ -23,8 +24,12 @@ def request(url, provider):
     seen.append(url)
     if seen != [b"https://example.com"]:
         return b"DENIED"
-    result=vb["READER"]["document"](url,provider)
+    if "--fixture" in sys.argv:
+        result=b"TLSv1.3|Example Domain|" + b"Local test document. "*220
+    else:
+        result=vb["READER"]["document"](url,provider)
     if result.startswith(b"TLSv1.") and b"|Example Domain|" in result:
+        timing.append((time.perf_counter(), len(result)))
         ready.set()
     return result
 
@@ -66,12 +71,13 @@ try:
     if not ready.wait(18) or not delivered.wait(25):
         screen("reader-error")
         raise RuntimeError(f"Page unavailable. Requests={len(seen)}")
+    print("Reply", timing[0][1], "bytes in", round((time.perf_counter()-timing[0][0])*1000, 1), "ms")
     time.sleep(.8)
     screen("reader-live")
     control("keyboardputscancode","02","82")
     time.sleep(.4)
     assert not failures and seen==[b"https://example.com"]
-    print("PASS VirtualBox live Example Domain, acknowledged by guest, no extra requests")
+    print("PASS VirtualBox", "fixture" if "--fixture" in sys.argv else "live", "Example Domain, acknowledged by guest, no extra requests")
 finally:
     if started.is_set() and 'VMState="running"' in manage("showvminfo",vm,"--machinereadable"):
         control("poweroff")

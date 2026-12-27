@@ -45,21 +45,27 @@ def bridge(vm, resolver, handler=document, delivered=None):
         line = vm.stdout.readline(130)
         if not line:
             return
-        match = re.fullmatch(rb"GX1 ([1-9][0-9]{0,9}) ([!-~]{1,96})\n", line)
+        match = re.fullmatch(rb"GX[134] ([1-9][0-9]{0,9}) ([!-~]{1,96})\n", line)
         if not match or not last < int(match[1]) <= 4294967295:
             raise ValueError("invalid guest request")
         last = int(match[1])
         reply = handler(match[2], resolver)
-        frame = b"GX1 " + match[1] + b" " + reply + b"\n"
-        # QEMU's Windows stdio backend can overrun the emulated 16550.
-        # Give each byte credit only after the guest has consumed it.
-        for b in frame:
-            vm.stdin.write(bytes([b]))
+        if not re.fullmatch(rb"[ -~]{1,5800}", reply):
+            raise ValueError("invalid helper reply")
+        # GX1 is the archived single-byte client. GX3 grants eight bytes
+        # at a time. GX4 preserves QEMU pacing. Both validate reply size.
+        chunk = 8 if line.startswith(b"GX3 ") else 1
+        length = str(len(reply)).encode("ascii")+b" " if not line.startswith(b"GX1 ") else b""
+        frame = line[:4] + match[1] + b" " + length + reply + b"\n"
+        for offset in range(0, len(frame), chunk):
+            part = frame[offset:offset+chunk]
+            if vm.stdin.write(part) != len(part):
+                raise OSError("short reader write")
             vm.stdin.flush()
             ack = vm.stdout.read(1)
             if not ack:
                 return
-            if ack != (b"!" if b == 10 else b"+"):
+            if ack != (b"!" if part.endswith(b"\n") else b"+"):
                 raise ValueError("guest transfer failed")
         if delivered is not None:
             delivered.set()

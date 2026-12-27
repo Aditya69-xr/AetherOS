@@ -37,6 +37,8 @@ pub struct Channel {
     line: String,
     pending: Option<(u32, u64)>,
     invalid: bool,
+    credit: u8,
+    batch: bool,
 }
 impl Channel {
     // Only the separate VirtualBox Reader profile provisions COM2.
@@ -64,7 +66,13 @@ impl Channel {
                 out(0, b'!');
                 out(1, 1);
                 super::devices::enable_reader_irq();
-                return Some((Self::default(), resolver));
+                return Some((
+                    Self {
+                        batch: true,
+                        ..Self::default()
+                    },
+                    resolver,
+                ));
             }
             super::devices::sleep()
         }
@@ -86,6 +94,7 @@ impl Channel {
     }
     pub fn poll(&mut self, desk: &mut desktop::Desktop) {
         let now = super::devices::ticks();
+        let protocol = if self.batch { "GX3" } else { "GX4" };
         // Catch a byte if the PIC coalesced receive edges during a repaint.
         x86_64::instructions::interrupts::without_interrupts(drain);
         for _ in 0..CAP {
@@ -98,8 +107,10 @@ impl Channel {
             if b == b'\n' {
                 let mut accepted = false;
                 if let Some((id, _)) = self.pending {
-                    if let Some(data) = self.line.strip_prefix(&format!("GX1 {id} ")) {
-                        desk.receive_page(id, if self.invalid { "" } else { data });
+                    if let Some(data) = self.line.strip_prefix(&format!("{protocol} {id} ")) {
+                        let content = desktop::reader_payload(data).filter(|_| !self.invalid);
+                        self.invalid = content.is_none();
+                        desk.receive_page(id, content.unwrap_or(""));
                         self.pending = None;
                         accepted = !self.invalid;
                     }
@@ -107,13 +118,20 @@ impl Channel {
                 out(0, if accepted { b'!' } else { b'?' });
                 self.line = String::new();
                 self.invalid = false;
+                self.credit = 0;
             } else if (32..=126).contains(&b) && self.line.len() < 6000 {
                 self.line.push(b as char)
             } else {
                 self.invalid = true
             }
             if b != b'\n' {
-                out(0, b'+');
+                // Keep at most half of the 16550 FIFO in flight. The final
+                // newline always receives a distinct delivery acknowledgement.
+                self.credit += 1;
+                if !self.batch || self.credit == 8 {
+                    self.credit = 0;
+                    out(0, b'+');
+                }
             }
         }
         if let Some((id, deadline)) = self.pending {
@@ -125,9 +143,10 @@ impl Channel {
             self.pending = None;
             self.line = String::new();
             self.invalid = false;
+            self.credit = 0;
         }
         if let Some((id, url)) = desk.take_request() {
-            for b in format!("GX1 {id} {url}\n").bytes() {
+            for b in format!("{protocol} {id} {url}\n").bytes() {
                 if !(0..10000).any(|_| input(5) & 32 != 0) {
                     desk.receive_page(id, "");
                     return;

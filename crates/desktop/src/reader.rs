@@ -1,6 +1,32 @@
 //! No remote markup, scripts, styles or escape codes enter the compositor.
 use super::*;
 
+/// Validate framing before any response reaches a tab.
+pub fn reader_payload(data: &str) -> Option<&str> {
+    let (size, text) = data.split_once(' ')?;
+    if size.starts_with('0')
+        || !size.bytes().all(|b| b.is_ascii_digit())
+        || !(1..=5800).contains(&text.len())
+        || size.parse::<usize>().ok()? != text.len()
+        || !text.bytes().all(|b| (32..=126).contains(&b))
+    {
+        return None;
+    }
+    Some(text)
+}
+
+#[test]
+fn response_length_is_exact() {
+    assert_eq!(reader_payload("3 a b"), Some("a b"));
+    for input in [
+        "3 ab", "3 abcd", "0 ", "1 ", "01 x", "+1 x", "1 \n", "1 x\0", "x", "1 \u{e9}",
+    ] {
+        assert_eq!(reader_payload(input), None);
+    }
+    assert!(reader_payload(&format!("5800 {}", "x".repeat(5800))).is_some());
+    assert!(reader_payload(&format!("5801 {}", "x".repeat(5801))).is_none());
+}
+
 #[derive(Default)]
 pub(super) struct Page {
     pub url: String,

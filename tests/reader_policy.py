@@ -146,6 +146,25 @@ class Policy(unittest.TestCase):
             self.assertEqual(doc(b"https://www.youtube.com","google"),b"VIDEO_UNAVAILABLE")
             child.assert_called_once_with("network.py","google",b"https://www.youtube.com",14)
 
+    def test_batch_transport(self):
+        bridge = launcher["bridge"]
+        request = b"GX3 1 https://example.com\n"
+        for length in [1, *range(7, 24), 5800]:
+            reply = b"x"*length
+            frame = b"GX3 1 %d " % length + reply + b"\n"
+            vm = MagicMock()
+            vm.stdin = io.BytesIO()
+            vm.stdout = io.BytesIO(request + b"+"*((len(frame)-1)//8) + b"!")
+            bridge(vm, "cloudflare", lambda *_: reply)
+            self.assertEqual(vm.stdin.getvalue(), frame)
+        for reply in (b"bad\nline", b"x"*5801, b"", b"\x00"):
+            vm.stdout = io.BytesIO(request)
+            with self.assertRaises(ValueError):
+                bridge(vm, "cloudflare", lambda *_: reply)
+        vm.stdout = io.BytesIO(request + b"?")
+        with self.assertRaises(ValueError):
+            bridge(vm, "cloudflare", lambda *_: b"DENIED")
+
     def test_transport(self):
         args = launcher["machine"]("google")
         self.assertEqual(args[args.index("-nic")+1], "none")
