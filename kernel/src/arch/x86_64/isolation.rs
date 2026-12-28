@@ -1,5 +1,7 @@
 //! Single-core scheduler for the embedded, integer-only acceptance executable.
-//! Not an interface for arbitrary binaries. No FPU, TLS or external inputs.
+//! Only built-in integer-only workers can run.
+#[cfg(feature = "internet")]
+pub mod tls;
 use super::memory::{Memory, Space, KERNEL_TEST};
 use core::sync::atomic::{AtomicU64, Ordering};
 use x86_64::{
@@ -101,12 +103,13 @@ impl Task {
                     ctx.ax = self.pid;
                     None
                 } // getpid
+                9..=11 if self.pid == 18 => Some(Exit::Service),
                 3..=8 if matches!(self.pid, 9 | 10) => Some(Exit::Service),
                 _ => Some(Exit::Denied),
             },
             2 => {
                 self.slices += 1;
-                (self.slices >= 3).then_some(Exit::Budget)
+                (self.slices >= if self.pid == 18 { 50 } else { 3 }).then_some(Exit::Budget)
             }
             518 | 519 | 525 => Some(Exit::Trap(event - 512)),
             n if n & 256 != 0 => Some(Exit::Fault(n & !256, ctx.address)),
@@ -359,6 +362,7 @@ pub(super) fn check(
     }
     #[cfg(feature = "internet")]
     {
+        tls::check(memory, offset, selectors)?;
         // Exercise the actual parser, including the separate output page,
         // before allowing public traffic. check() verifies frame recovery.
         let mut output = [0xa5; 4096];

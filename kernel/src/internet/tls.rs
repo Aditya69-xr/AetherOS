@@ -1,149 +1,110 @@
-use super::{http, Result};
-use alloc::{sync::Arc, vec, vec::Vec};
-use rustls::{
-    client::UnbufferedClientConnection, pki_types::UnixTime, time_provider::TimeProvider,
-    unbuffered::ConnectionState as State, ClientConfig, RootCertStore,
-};
+use super::{http, Broker, Result};
+use crate::arch::x86_64::isolation::tls::{Event, Process};
+use alloc::{string::String, vec::Vec};
+use core::fmt::Write;
 use smoltcp::socket::tcp;
 use zeroize::{Zeroize, Zeroizing};
 
-#[derive(Debug)]
-struct Clock;
-impl TimeProvider for Clock {
-    fn current_time(&self) -> Option<UnixTime> {
-        let packed = crate::arch::x86_64::rtc::read()?;
-        http::epoch(packed).map(|t| UnixTime::since_unix_epoch(core::time::Duration::from_secs(t)))
-    }
-}
-
 pub struct Session {
-    conn: UnbufferedClientConnection,
-    input: Vec<u8>,
-    used: usize,
-    output: Vec<u8>,
-    queued: usize,
+    args: Zeroizing<Vec<u8>>,
+    worker: Option<Process>,
+    pending: Option<Event>,
+    ack: Option<usize>,
     sent: usize,
-    request: Option<Zeroizing<alloc::string::String>>,
     pub response: Vec<u8>,
 }
 impl Session {
-    pub fn new(host: &str, request: alloc::string::String) -> Result<Self> {
-        Clock.current_time().ok_or("CLOCK")?;
-        let trust = RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-        let mut config = ClientConfig::builder_with_details(
-            Arc::new(rustls_rustcrypto::provider()),
-            Arc::new(Clock),
-        )
-        .with_protocol_versions(&[&rustls::version::TLS13])
-        .map_err(|_| "VERSION")?
-        .with_root_certificates(trust)
-        .with_no_client_auth();
-        config.resumption = rustls::client::Resumption::disabled();
-        let conn = UnbufferedClientConnection::new(
-            Arc::new(config),
-            alloc::string::String::from(host)
-                .try_into()
-                .map_err(|_| "NAME")?,
-        )
-        .map_err(|_| "CLIENT")?;
+    pub fn new(host: &str, request: String) -> Result<Self> {
+        let request = Zeroizing::new(request);
+        let time = http::epoch(crate::arch::x86_64::rtc::read().ok_or("CLOCK")?).ok_or("CLOCK")?;
+        let len = 9 + host.len() + request.len();
+        if len > 4096 || host.len() > 255 {
+            return Err("LIMIT");
+        }
+        let mut args = Zeroizing::new(Vec::with_capacity(len));
+        args.extend_from_slice(&time.to_le_bytes());
+        args.push(host.len() as u8);
+        args.extend_from_slice(host.as_bytes());
+        args.extend_from_slice(request.as_bytes());
         Ok(Self {
-            conn,
-            input: vec![0; 65536],
-            output: vec![0; 32768],
-            used: 0,
-            queued: 0,
+            args,
+            worker: None,
+            pending: None,
+            ack: None,
             sent: 0,
-            request: Some(Zeroizing::new(request)),
             response: Vec::with_capacity(32600),
         })
     }
-    pub fn poll(&mut self, s: &mut tcp::Socket<'_>) -> Result<bool> {
-        if s.can_recv() && self.used < self.input.len() {
-            self.used += s
-                .recv_slice(&mut self.input[self.used..])
-                .map_err(|_| "RECV")?;
+    pub fn close(&mut self, broker: &mut Broker<'_>) {
+        if let Some(w) = self.worker.take() {
+            let status = if w.reap(broker.memory) {
+                "TLS_REAP_OK\n"
+            } else {
+                "TLS_FRAME_DELTA\n"
+            };
+            let _ = super::Serial.write_str(status);
         }
+    }
+    pub fn poll(&mut self, s: &mut tcp::Socket<'_>, broker: &mut Broker<'_>) -> Result<bool> {
+        if self.worker.is_none() {
+            self.worker = Some(Process::spawn(
+                broker.memory,
+                broker.offset,
+                broker.selectors,
+                &self.args,
+            )?);
+            self.args.zeroize();
+        }
+        let w = self.worker.as_mut().ok_or("TLS_START")?;
         for _ in 0..24 {
-            let st = self.conn.process_tls_records(&mut self.input[..self.used]);
-            let mut discard = st.discard;
-            let mut wait = false;
-            match st.state.map_err(|e| match e {
-                rustls::Error::InvalidCertificate(_) => "CERT",
-                rustls::Error::PeerIncompatible(_) => "INCOMPATIBLE",
-                rustls::Error::AlertReceived(_) => "ALERT",
-                _ => "HANDSHAKE",
-            })? {
-                State::EncodeTlsData(mut encoder) => {
-                    self.queued += encoder
-                        .encode(&mut self.output[self.queued..])
-                        .map_err(|_| "ENCODE")?
+            let event = match self.pending.take() {
+                Some(e) => e,
+                None => w.resume(self.ack.take())?,
+            };
+            match event {
+                Event::Read(n) => {
+                    if !s.can_recv() {
+                        if s.state() == tcp::State::CloseWait {
+                            return Ok(true);
+                        }
+                        self.pending = Some(event);
+                        break;
+                    }
+                    let got = s.recv_slice(&mut w.mailbox()[..n]).map_err(|_| "RECV")?;
+                    if got == 0 {
+                        return Err("EOF");
+                    }
+                    self.ack = Some(got);
                 }
-                State::TransmitTlsData(tx) => {
+                Event::Send(n) => {
                     if s.can_send() {
                         self.sent += s
-                            .send_slice(&self.output[self.sent..self.queued])
+                            .send_slice(&w.mailbox()[self.sent..n])
                             .map_err(|_| "SEND")?;
                     }
-                    if self.sent == self.queued {
-                        tx.done();
-                        self.sent = 0;
-                        self.queued = 0;
-                    } else {
-                        wait = true
+                    if self.sent < n {
+                        self.pending = Some(event);
+                        break;
                     }
+                    self.sent = 0;
+                    self.ack = Some(n);
                 }
-                State::BlockedHandshake => wait = true,
-                State::WriteTraffic(mut w) => {
-                    if let Some(req) = self.request.take() {
-                        self.queued = w
-                            .encrypt(req.as_bytes(), &mut self.output)
-                            .map_err(|_| "ENCRYPT")?;
+                Event::Plain(n) => {
+                    if self.response.len() + n > 32600 {
+                        return Err("LIMIT");
                     }
-                    if self.queued > 0 && s.can_send() {
-                        self.sent += s
-                            .send_slice(&self.output[self.sent..self.queued])
-                            .map_err(|_| "WRITE")?;
-                        if self.sent == self.queued {
-                            self.queued = 0;
-                            self.sent = 0;
-                        }
-                    }
-                    wait = true;
+                    self.response.extend_from_slice(&w.mailbox()[..n]);
+                    self.ack = Some(n);
                 }
-                State::ReadTraffic(mut r) => {
-                    while let Some(part) = r.next_record() {
-                        let part = part.map_err(|_| "RECORD")?;
-                        discard += part.discard;
-                        if self.response.len() + part.payload.len() > 32600 {
-                            return Err("LIMIT");
-                        }
-                        self.response.extend_from_slice(part.payload);
-                    }
-                }
-                State::PeerClosed | State::Closed => return Ok(true),
-                _ => return Err("STATE"),
+                Event::Yield => break,
+                Event::Closed => return Ok(true),
             }
-            if discard > self.used {
-                return Err("BUFFER");
-            }
-            if discard != 0 {
-                self.input.copy_within(discard..self.used, 0);
-                self.used -= discard;
-            }
-            if wait {
-                break;
-            }
-        }
-        if self.used == self.input.len() {
-            return Err("RECORD_LIMIT");
         }
         Ok(false)
     }
 }
 impl Drop for Session {
     fn drop(&mut self) {
-        self.input.zeroize();
-        self.output.zeroize();
-        self.response.zeroize();
+        self.response.zeroize()
     }
 }

@@ -624,6 +624,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "gx-tls"
+version = "0.8.0"
+dependencies = [
+ "linked_list_allocator",
+ "rustls",
+ "rustls-rustcrypto",
+ "webpki-roots",
+ "zeroize",
+]
+
+[[package]]
 name = "hash32"
 version = "0.3.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -726,10 +737,7 @@ dependencies = [
  "getrandom 0.4.4",
  "linked_list_allocator",
  "notebook",
- "rustls",
- "rustls-rustcrypto",
  "smoltcp",
- "webpki-roots",
  "x86_64",
  "zeroize",
 ]

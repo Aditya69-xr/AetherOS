@@ -13,6 +13,24 @@ use smoltcp::{
 };
 type Result<T> = core::result::Result<T, &'static str>;
 
+pub struct Broker<'a> {
+    pub memory: &'a mut crate::arch::x86_64::memory::Memory,
+    pub offset: u64,
+    pub selectors: (u16, u16),
+}
+impl Broker<'_> {
+    fn parse(&mut self, data: &[u8], out: &mut [u8; 4096]) -> Option<usize> {
+        use crate::arch::x86_64::isolation;
+        let n = isolation::parse_web(self.memory, self.offset, self.selectors, data, out)?;
+        if matches!(data[0], 2 | 3) && n != 0 {
+            let text = core::str::from_utf8(&out[..n]).ok()?;
+            if !isolation::document(self.memory, self.offset, self.selectors, text, false) {
+                return None;
+            }
+        }
+        Some(n)
+    }
+}
 struct Exchange {
     site: Site,
     lookup: bool,
@@ -99,7 +117,10 @@ impl Reader {
         });
         Ok(())
     }
-    fn stop(&mut self) {
+    fn stop(&mut self, broker: &mut Broker<'_>) {
+        if let Some(ex) = self.active.as_mut() {
+            ex.tls.close(broker)
+        }
         if let Some(h) = self.handle.take() {
             self.sockets.get_mut::<tcp::Socket>(h).abort();
             self.iface.poll_egress(
@@ -111,10 +132,7 @@ impl Reader {
         }
         self.active = None;
     }
-    fn step(
-        &mut self,
-        parse: &mut impl FnMut(&[u8], &mut [u8; 4096]) -> Option<usize>,
-    ) -> Result<Option<String>> {
+    fn step(&mut self, broker: &mut Broker<'_>) -> Result<Option<String>> {
         let now = devices::ticks();
         let ex = self.active.as_mut().ok_or("EMPTY")?;
         if now >= ex.deadline {
@@ -133,7 +151,7 @@ impl Reader {
             return Err("CLOSED");
         }
         if matches!(s.state(), tcp::State::Established | tcp::State::CloseWait) {
-            let end = ex.tls.poll(s)?;
+            let end = ex.tls.poll(s, broker)?;
             if ex.last != ex.tls.response.len() {
                 ex.last = ex.tls.response.len();
                 let mode = if ex.lookup && self.google {
@@ -149,16 +167,16 @@ impl Reader {
                 frame.extend_from_slice(ex.site.host.as_bytes());
                 frame.extend_from_slice(&ex.tls.response);
                 let mut out = zeroize::Zeroizing::new([0; 4096]);
-                let n = parse(&frame, &mut out).ok_or("PARSER")?;
+                let n = broker.parse(&frame, &mut out).ok_or("PARSER")?;
                 if n > 0 {
                     if !ex.lookup {
                         let text = core::str::from_utf8(&out[..n]).map_err(|_| "UTF8")?;
                         return Ok(Some(text.into()));
                     }
                     let ip = crate::internet::http::public(&out[..n]).ok_or("ADDRESS")?;
-                    let ex = self.active.take().ok_or("EMPTY")?;
-                    self.stop();
-                    self.connect(ex.site, ex.id, Some(ip))?;
+                    let (site, id) = (ex.site.clone(), ex.id);
+                    self.stop(broker);
+                    self.connect(site, id, Some(ip))?;
                     let _ = Serial.write_str("DOH_OK\n");
                     return Ok(None);
                 }
@@ -171,14 +189,10 @@ impl Reader {
             .poll_egress(stamp, &mut self.dev, &mut self.sockets);
         Ok(None)
     }
-    pub fn poll(
-        &mut self,
-        desk: &mut desktop::Desktop,
-        mut parse: impl FnMut(&[u8], &mut [u8; 4096]) -> Option<usize>,
-    ) {
+    pub fn poll(&mut self, desk: &mut desktop::Desktop, broker: &mut Broker<'_>) {
         let id = if let Some(ex) = &self.active {
             if !desk.awaiting(ex.id) {
-                self.stop();
+                self.stop(broker);
                 desk.network_status("Idle");
                 return;
             }
@@ -202,7 +216,7 @@ impl Reader {
             }
             id
         };
-        match self.step(&mut parse) {
+        match self.step(broker) {
             Ok(None) => {
                 if self.active.as_ref().is_some_and(|e| !e.lookup) {
                     desk.network_status("Connecting via TLS");
@@ -220,6 +234,6 @@ impl Reader {
                 desk.receive_page(id, "")
             }
         }
-        self.stop()
+        self.stop(broker)
     }
 }

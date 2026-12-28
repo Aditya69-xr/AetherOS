@@ -24,7 +24,9 @@ Aether owns the PCnet driver, smoltcp IPv4 and TCP stack, certificate validation
 
 HTTP framing, DNS answer parsing, passive HTML and YouTube metadata extraction use a separate short-lived ring 3 program. It has an RX image, private non-executable stack with guards, bounded read-only input and one non-executable output page. It receives no file or network handles. Faults and budget overruns discard its result. The kernel checks IP ranges independently and runs a separate document validation task before updating Gxsink. Kernel boot tests check incomplete, valid and rejected responses and recovery of all owned frames. Closing a pending page cancels subsequent work when the network loop sees that its request ID is gone. Previously sent traffic cannot be recalled.
 
-The NIC, TCP, TLS, screen compositor and desktop apps still run in the kernel. There is no complete per-site renderer isolation or independently sandboxed network process. The resolver can observe hostnames. The network can observe IPs and TLS server names. Sites can see the public IP. No protection against host monitoring, saved VM memory, a malicious hypervisor or a privileged guest bug is claimed. Test captures under target are local artifacts and are excluded from the release.
+Each resolver and origin connection runs rustls in its own ring 3 address space with read-only arguments, an RX image, private RW/NX data and stack, and a single 4 KiB NX mailbox. The kernel limits transfers to the current TCP socket, caps dispatches and timer slices, and wipes worker pages on release. The worker receives a snapshot of guest UTC for certificate checks. It remains trusted for the authenticity of plaintext and can use its assigned connection. A compromised worker could misrepresent the server response. Frame recovery does not prove erasure of every other copy of user data.
+
+The NIC, TCP, screen compositor and desktop apps still run in the kernel. There is no complete per-site renderer isolation or independently sandboxed network process. The resolver can observe hostnames. The network can observe IPs and TLS server names. Sites can see the public IP. No protection against host monitoring, saved VM memory, a malicious hypervisor or a privileged guest bug is claimed. Test captures under target are local artifacts and are excluded from the release.
 
 ## Security and release gates
 
@@ -35,9 +37,13 @@ There is no production signed installer, rollback-resistant version store, encry
 ## Validation on the preview
 
 * 68 Rust tests passed, including parser mutations, DNS aliases, numeric and private address rejection, HTTP framing, clock validation, tab cancellation and the net command. Formatting and Clippy passed. The cached source checker matched 171 archives and 8246 packaged files.
-* EFI64 with Cloudflare and BIOS with Google each loaded example.com and the YouTube metadata inside the guest. Captures contained 57 and 58 frames respectively. The tests checked outbound TLS client names and ports, the paired resolver and site flows, no additional connections, and no request while typing an address. A deliberately advanced guest clock caused certificate rejection after only the resolver flow. The test restored the clock and disconnected diagnostic logging. Packet tests cover the guest adapter during the test window only.
+* EFI64 with Cloudflare and BIOS with Google each loaded example.com and the YouTube metadata inside the guest. The capture test requires exactly four outbound TLS connections for each two-page run and one for the bad-clock run. It checks frame recovery after each connection. The tests checked outbound TLS client names and ports, the paired resolver and site flows, no additional connections, and no request while typing an address. A deliberately advanced guest clock caused certificate rejection after only the resolver flow. The test restored the clock and disconnected diagnostic logging. Packet tests cover the guest adapter during the test window only.
 * The extracted portable VDI converted back to the exact raw EFI disk hash. A fresh boot loaded example.org with disconnected COM1 and disabled COM2. The portable bundle has no Python or Windows launcher.
 * The ordinary offline guest passed an empty capture test, private restart, desktop input and two restarts. A separate QEMU run measured 18.3 ms median and 21.4 ms p95 over 20 keys including capture at 1600 by 900. These are offline QEMU results. They do not measure native web latency or video performance.
+
+* The read-only M12 preflight verifies both GPT copies, FAT12 allocation chains, the EFI executable format and equality with the local kernel build. It rejects nine in-memory corruptions. It is specific to this image layout and does not establish authenticity, Secure Boot support or SSD compatibility.
+
+See the [roadmap](roadmap.md) for open work.
 
 ## Reproduce
 
@@ -47,6 +53,7 @@ Use the project's pinned toolchain on Windows. Power off the dedicated VMs first
 .\dev.ps1 test
 .\dev.ps1 lint
 .\scripts\build-internet.ps1
+python -I -B -S tests/uefi_image.py
 python -I -B -S tests/internet.py --uefi
 python -I -B -S tests/internet.py --google
 python -I -B -S tests/internet.py --uefi --expired

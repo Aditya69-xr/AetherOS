@@ -214,17 +214,14 @@ fn boot(info: &'static mut BootInfo) -> ! {
             }
         }
         #[cfg(feature = "internet")]
-        net.poll(&mut desk, |data, out| {
-            use arch::x86_64::isolation;
-            let n = isolation::parse_web(&mut memory, offset, selectors, data, out)?;
-            if matches!(data[0], 2 | 3) && n != 0 {
-                let text = core::str::from_utf8(&out[..n]).ok()?;
-                if !isolation::document(&mut memory, offset, selectors, text, false) {
-                    return None;
-                }
-            }
-            Some(n)
-        });
+        net.poll(
+            &mut desk,
+            &mut internet::Broker {
+                memory: &mut memory,
+                offset,
+                selectors,
+            },
+        );
         #[cfg(not(feature = "internet"))]
         if let Some(reader) = channel.as_mut() {
             reader.poll(&mut desk, |data| {

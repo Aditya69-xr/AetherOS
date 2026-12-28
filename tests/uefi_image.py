@@ -1,0 +1,95 @@
+"""Read-only structural checks for the current 4 MiB Aether EFI partition."""
+from pathlib import Path
+from struct import unpack_from
+from zlib import crc32
+
+ROOT = Path(__file__).resolve().parents[1] / "target/internet/target"
+
+
+def require(ok, reason):
+    if not ok:
+        raise ValueError(reason)
+
+
+def check(raw, kernel):
+    require(len(raw) == 8320 * 512, "unexpected image size")
+    require(raw[510:512] == b"\x55\xaa" and raw[450] == 0xee
+            and unpack_from("<II", raw, 454) == (1, 8319), "protective MBR")
+
+    def gpt(current, backup, start):
+        header = bytearray(raw[current*512:current*512+92])
+        require(unpack_from("<8sII", header) == (b"EFI PART", 65536, 92), "GPT format")
+        checksum = unpack_from("<I", header, 16)[0]
+        header[16:20] = bytes(4)
+        require(crc32(header) == checksum, "GPT header CRC")
+        require(unpack_from("<QQQQ", header, 24) == (current, backup, 34, 8286)
+                and unpack_from("<QII", header, 72) == (start, 128, 128), "GPT layout")
+        entries = raw[start*512:(start+32)*512]
+        require(crc32(entries) == unpack_from("<I", header, 88)[0], "GPT entries CRC")
+        return header[56:72], entries
+
+    primary = gpt(1, 8319, 2)
+    require(primary == gpt(8319, 1, 8287), "GPT mirrors")
+    entries = primary[1]
+    require(entries[:16] == bytes.fromhex("28732ac11ff8d211ba4b00a0c93ec93b")
+            and unpack_from("<QQ", entries, 32) == (34, 8225)
+            and not any(entries[128:]), "EFI partition")
+    fs = raw[34*512:8226*512]
+    require(fs[510:512] == b"\x55\xaa" and
+            unpack_from("<HBHBHHBH", fs, 11) == (512, 2, 1, 2, 512, 8192, 248, 12), "FAT12 layout")
+    fat = fs[512:13*512]
+    require(fat == fs[13*512:25*512], "FAT mirrors")
+    root = fs[25*512:57*512]
+    seen = set()
+
+    def read(directory, name, folder=False):
+        matches = []
+        for i in range(0, len(directory), 32):
+            row = directory[i:i+32]
+            if not row[0]:
+                break
+            if row[:11] == name:
+                matches.append(row)
+        require(len(matches) == 1, "missing or duplicate boot entry")
+        row = matches[0]
+        require(row[11] == (16 if folder else 0), "directory attribute")
+        cluster, length = unpack_from("<HI", row, 26)
+        data = bytearray()
+        while cluster < 0xff8:
+            pos = 57*512 + (cluster-2)*1024
+            require(2 <= cluster and pos+1024 <= len(fs) and cluster not in seen,
+                    "invalid, shared or cyclic FAT chain")
+            seen.add(cluster)
+            data.extend(fs[pos:pos+1024])
+            pair = unpack_from("<H", fat, cluster*3//2)[0]
+            cluster = (pair >> (4 if cluster % 2 else 0)) & 4095
+        require((folder and length == 0 and data) or
+                (not folder and len(data)-1024 < length <= len(data) and length), "file size")
+        return data if folder else data[:length]
+
+    efi = read(root, b"EFI        ", True)
+    boot = read(efi, b"BOOT       ", True)
+    app = read(boot, b"BOOTX64 EFI")
+    require(len(app) >= 64 and app[:2] == b"MZ", "EFI loader")
+    pe = unpack_from("<I", app, 60)[0]
+    require(app[pe:pe+6] == b"PE\0\0d\x86" and app[pe+92:pe+94] == b"\x0a\0",
+            "x64 EFI application")
+    require(read(root, b"KERNEL~1   ") == kernel, "kernel differs from build")
+
+
+if __name__ == "__main__":
+    disk = bytearray((ROOT/"aether/aether-uefi.img").read_bytes())
+    expected = (ROOT/"x86_64-unknown-none/release/kernel").read_bytes()
+    check(disk, expected)
+    for offset in (510, 528, 1024, -512, -1024, 34*512+11, 35*512, disk.index(b"BOOTX64 EFI"),
+                   disk.index(expected)+64):
+        disk[offset] ^= 1
+        try:
+            check(disk, expected)
+        except ValueError:
+            pass
+        else:
+            raise RuntimeError(f"accepted mutation at {offset}")
+        finally:
+            disk[offset] ^= 1
+    print("PASS GPT mirrors, FAT12 chains, x64 EFI loader, exact kernel and 9 corruption cases")

@@ -93,3 +93,8 @@ finally:
 import runpy
 verify=runpy.run_path(str(root/"tests/native_capture.py"))["verify"]
 verify(trace.read_bytes(),expired,google)
+events=log.read_bytes().splitlines()
+expected=1 if expired else 4
+if events.count(b"TLS_REAP_OK")!=expected or b"TLS_FRAME_DELTA" in events:
+    raise RuntimeError("Incorrect TLS process lifetime or leaked frames")
+print("PASS",expected,"TLS workers returned all frames")

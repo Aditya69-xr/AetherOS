@@ -1,14 +1,33 @@
 //! Deliberately narrow ELF64 profile for built-in user programs.
-//! No relocations, dynamic linking, BSS, writable code or section processing.
+//! No relocations, dynamic linking, writable code or section processing.
 pub const ENTRY: u64 = 0x2000_0000_0000;
 pub fn text(image: &[u8]) -> Option<&[u8]> {
-    segment(image, 4096)
+    segment(image, 4096, 1)
 }
 /// A separate size class for the built-in, statically linked web parser.
 pub fn parser_text(image: &[u8]) -> Option<&[u8]> {
-    segment(image, 128 * 1024)
+    segment(image, 128 * 1024, 1)
 }
-fn segment(image: &[u8], limit: usize) -> Option<&[u8]> {
+/// TLS alone has a second, writable and non-executable segment.
+pub fn tls_segments(image: &[u8]) -> Option<(&[u8], &[u8], usize)> {
+    let code = segment(image, 4 * 1024 * 1024, 2)?;
+    let header = image.get(..176)?;
+    let word = |i: usize| u64::from_le_bytes(header[i..i + 8].try_into().unwrap());
+    let offset = 4096 + code.len().next_multiple_of(4096);
+    let size = usize::try_from(word(160)).ok()?;
+    if word(120) != 0x00000006_00000001
+        || word(128) != offset as u64
+        || word(136) != ENTRY + 0x400000
+        || word(144) != word(136)
+        || word(152) > word(160)
+        || !(1..=2 * 1024 * 1024).contains(&size)
+        || word(168) != 4096
+    {
+        return None;
+    }
+    Some((code, image.get(offset..offset + word(152) as usize)?, size))
+}
+fn segment(image: &[u8], limit: usize, count: u8) -> Option<&[u8]> {
     let header = image.get(..120)?;
     let word = |i: usize| u64::from_le_bytes(header[i..i + 8].try_into().unwrap());
     let bytes = usize::try_from(word(96)).ok()?;
@@ -17,7 +36,7 @@ fn segment(image: &[u8], limit: usize) -> Option<&[u8]> {
         || word(24) != ENTRY
         || word(32) != 64
         || word(48) != 0x00380040_00000000
-        || header[56..58] != [1, 0]
+        || header[56..58] != [count, 0]
         || word(64) != 0x00000005_00000001
         || word(72) != 4096
         || word(80) != ENTRY
@@ -74,6 +93,40 @@ mod tests {
             assert!(text(&parser).is_none());
             assert_eq!(parser_text(&parser).is_some(), size <= 131072);
             assert!(parser_text(&parser[..4096 + size as usize - 1]).is_none());
+        }
+        let mut tls = [0u8; 8194];
+        tls[..bytes.len()].copy_from_slice(&bytes);
+        tls[56] = 2;
+        for (i, v) in [
+            (120, 0x600000001),
+            (128, 8192),
+            (136, ENTRY + 0x400000),
+            (144, ENTRY + 0x400000),
+            (152, 2),
+            (160, 1048640),
+            (168, 4096),
+        ] {
+            tls[i..i + 8].copy_from_slice(&v.to_le_bytes());
+        }
+        assert_eq!(
+            tls_segments(&tls),
+            Some((&[0xcc][..], &[0, 0][..], 1048640))
+        );
+        assert!(parser_text(&tls).is_none());
+        assert!(tls_segments(&tls[..8193]).is_none());
+        for (i, v) in [
+            (120, 0x700000001u64),
+            (128, 4096),
+            (136, ENTRY),
+            (144, ENTRY),
+            (152, u64::MAX),
+            (160, 1),
+            (160, 2097153),
+            (168, 0),
+        ] {
+            let mut bad = tls;
+            bad[i..i + 8].copy_from_slice(&v.to_le_bytes());
+            assert!(tls_segments(&bad).is_none());
         }
         for len in [0u64, 4097, u64::MAX] {
             bytes[96..104].copy_from_slice(&len.to_le_bytes());
