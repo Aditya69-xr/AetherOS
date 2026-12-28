@@ -4,6 +4,7 @@ $root=Split-Path -Parent $PSScriptRoot
 Invoke-AetherEnvironment $root {
     $cargo=Join-Path $sysroot 'bin\cargo.exe'
     $old=$env:RUSTFLAGS
+    $oldNet=$env:AETHER_NET
     $oldTls=$env:AETHER_TLS
     $oldParser=$env:AETHER_PARSER
     try {
@@ -15,9 +16,11 @@ Invoke-AetherEnvironment $root {
         $env:RUSTFLAGS+=' -Crelocation-model=static -Ccode-model=large'
         Invoke-AetherNative $cargo rustc --locked -p gx-tls --features guest --release --target x86_64-unknown-none --bin gx-tls '--' '-Clink-arg=-Tcrates/gx-tls/tls.ld' '-Clink-arg=--build-id=none' '-Cstrip=symbols'
         $env:AETHER_TLS="$root\target\x86_64-unknown-none\release\gx-tls"
+        Invoke-AetherNative $cargo rustc --locked -p gx-net --features guest --release --target x86_64-unknown-none --bin gx-net '--' '-Clink-arg=-Tcrates/gx-tls/tls.ld' '-Clink-arg=--build-id=none' '-Cstrip=symbols'
+        $env:AETHER_NET="$root\target\x86_64-unknown-none\release\gx-net"
         $env:RUSTFLAGS=$kernelFlags
         Invoke-AetherNative $cargo build --locked --release -p kernel --features internet --bin kernel --target x86_64-unknown-none
-    } finally { $env:AETHER_TLS=$oldTls; $env:RUSTFLAGS=$old; $env:AETHER_PARSER=$oldParser }
+    } finally { $env:AETHER_NET=$oldNet; $env:AETHER_TLS=$oldTls; $env:RUSTFLAGS=$old; $env:AETHER_PARSER=$oldParser }
     Invoke-AetherNative $cargo build --locked --release -p xtask --features uefi
     $dir="$root\target\internet"
     $dest="$dir\target\x86_64-unknown-none\release"

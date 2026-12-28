@@ -11,10 +11,11 @@ def require(ok, reason):
         raise ValueError(reason)
 
 
-def check(raw, kernel):
-    require(len(raw) == 8320 * 512, "unexpected image size")
+def check(raw, kernel, ssd=False):
+    last, esp = (131071, 2048) if ssd else (8319, 34)
+    require(len(raw) == (last+1) * 512, "unexpected image size")
     require(raw[510:512] == b"\x55\xaa" and raw[450] == 0xee
-            and unpack_from("<II", raw, 454) == (1, 8319), "protective MBR")
+            and unpack_from("<II", raw, 454) == (1, last), "protective MBR")
 
     def gpt(current, backup, start):
         header = bytearray(raw[current*512:current*512+92])
@@ -22,19 +23,19 @@ def check(raw, kernel):
         checksum = unpack_from("<I", header, 16)[0]
         header[16:20] = bytes(4)
         require(crc32(header) == checksum, "GPT header CRC")
-        require(unpack_from("<QQQQ", header, 24) == (current, backup, 34, 8286)
+        require(unpack_from("<QQQQ", header, 24) == (current, backup, 34, last-33)
                 and unpack_from("<QII", header, 72) == (start, 128, 128), "GPT layout")
         entries = raw[start*512:(start+32)*512]
         require(crc32(entries) == unpack_from("<I", header, 88)[0], "GPT entries CRC")
         return header[56:72], entries
 
-    primary = gpt(1, 8319, 2)
-    require(primary == gpt(8319, 1, 8287), "GPT mirrors")
+    primary = gpt(1, last, 2)
+    require(primary == gpt(last, 1, last-32), "GPT mirrors")
     entries = primary[1]
     require(entries[:16] == bytes.fromhex("28732ac11ff8d211ba4b00a0c93ec93b")
-            and unpack_from("<QQ", entries, 32) == (34, 8225)
+            and unpack_from("<QQ", entries, 32) == (esp, esp+8191)
             and not any(entries[128:]), "EFI partition")
-    fs = raw[34*512:8226*512]
+    fs = raw[esp*512:(esp+8192)*512]
     require(fs[510:512] == b"\x55\xaa" and
             unpack_from("<HBHBHHBH", fs, 11) == (512, 2, 1, 2, 512, 8192, 248, 12), "FAT12 layout")
     fat = fs[512:13*512]

@@ -10,6 +10,8 @@ core::arch::global_asm!(r#"
 _start:
     mov eax, 2
     int 0x80
+    cmp eax, 14
+    je exception_test
     cmp eax, 15
     je input_write
     cmp eax, 16
@@ -31,6 +33,18 @@ _start:
     cmp eax, 7
     je readonly
     mov al, [rdi]
+    jmp fail
+exception_test:
+    test edi, edi
+    jnz debug_test
+    xor ecx, ecx
+    div ecx
+    jmp fail
+debug_test:
+    pushfq
+    or qword ptr [rsp], 0x100
+    popfq
+    nop
     jmp fail
 input_write:
     mov byte ptr [rdi], 0

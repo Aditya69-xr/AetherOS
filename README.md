@@ -2,7 +2,7 @@
 
 [M11–M14 roadmap](docs/roadmap.md) · [Isolation and disk checks](docs/native-internet.md)
 
-**Native internet preview** · Open **Run-Aether-Independent.cmd** for the UEFI build or **Run-VirtualBox-Native-Internet.cmd** for BIOS. Both use the guest PCnet driver, TCP, DNS over HTTPS and TLS 1.3. Neither requires a host browsing helper. The separate portable VM opens directly in VirtualBox. Try Ctrl + L then **example.org**. Read [native setup, verification and limitations](docs/native-internet.md) before use. This is a text reader with an experimental TLS provider. Keep sensitive information out of this preview.
+**Native internet preview** · Open **Run-Aether-Independent.cmd** for the UEFI build or **Run-VirtualBox-Native-Internet.cmd** for BIOS. Both use the guest PCnet driver, TCP, DNS over HTTPS and TLS 1.3. TCP and TLS run in separate user processes. The M12 export tests firmware boot on a virtual SATA SSD. Neither requires a host browsing helper. The separate portable VM opens directly in VirtualBox. Try Ctrl + L then **example.org**. Read [native setup, verification and limitations](docs/native-internet.md) before use. This is a text reader with an experimental TLS provider. Keep sensitive information out of this preview.
 
 See [M9 backend and M10 UEFI preview](docs/m10-progress.md) for test results, isolation boundaries and the hardware checklist.
 

@@ -199,9 +199,9 @@ impl Memory {
         input: &[u8],
     ) -> Result<Space, &'static str> {
         let parser = cfg!(feature = "internet") && slot == 16;
-        let tls = cfg!(feature = "internet") && slot == 17;
-        let (program, init, size) = if tls {
-            aether_memory::elf::tls_segments(image).ok_or("invalid TLS ELF")?
+        let large_worker = cfg!(feature = "internet") && matches!(slot, 17 | 18);
+        let (program, init, size) = if large_worker {
+            aether_memory::elf::tls_segments(image).ok_or("invalid service ELF")?
         } else {
             let program = if parser {
                 aether_memory::elf::parser_text(image)
@@ -211,8 +211,8 @@ impl Memory {
             .ok_or("invalid worker ELF")?;
             (program, &[][..], 0)
         };
-        if (tls && !(10..=4096).contains(&input.len()))
-            || (!tls && !parser && (slot >= 16 || input.len() > 5820))
+        if (large_worker && !(10..=4096).contains(&input.len()))
+            || (!large_worker && !parser && (slot >= 16 || input.len() > 5820))
             || (parser && !(1..=32769).contains(&input.len()))
         {
             return Err("task limit");
@@ -242,7 +242,7 @@ impl Memory {
         // SAFETY: only populate a previously empty subtree in this private root.
         let mut table = unsafe { OffsetPageTable::new(entries, VirtAddr::new(offset)) };
         let ip = aether_memory::elf::ENTRY;
-        let stack = if tls {
+        let stack = if large_worker {
             ip + 0x800000
         } else if parser {
             ip + 0x180000
@@ -282,7 +282,7 @@ impl Memory {
                 0,
             )?;
         }
-        for i in 1..=if tls {
+        for i in 1..=if large_worker {
             128
         } else if parser {
             64
@@ -294,12 +294,17 @@ impl Memory {
         // Keep the guard page above the stack. A parser can return bytes
         // only through this one separate, kernel-owned, non-executable page.
         #[cfg(feature = "internet")]
-        let output = if tls || parser {
+        let output = if large_worker || parser {
             Some(map(stack + PAGE, rw, &[], 0)?)
         } else {
             None
         };
-        let input_base = stack + if tls || parser { 2 * PAGE } else { PAGE };
+        let input_base = stack
+            + if large_worker || parser {
+                2 * PAGE
+            } else {
+                PAGE
+            };
         for (index, chunk) in input.chunks(PAGE as usize).enumerate() {
             let frame = owned.allocate_frame().ok_or("input frame")?;
             let page = Page::<Size4KiB>::containing_address(VirtAddr::new(

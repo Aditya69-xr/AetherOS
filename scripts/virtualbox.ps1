@@ -1,4 +1,4 @@
-param([switch]$PrepareOnly,[switch]$Reader,[switch]$Workspace,[switch]$Uefi,[switch]$Internet,[switch]$Portable)
+param([switch]$PrepareOnly,[switch]$Reader,[switch]$Workspace,[switch]$Uefi,[switch]$Internet,[switch]$Portable,[switch]$VirtualSSD)
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 $exe=Join-Path $env:ProgramFiles 'Oracle\VirtualBox\VBoxManage.exe'
@@ -18,6 +18,12 @@ function Invoke-AetherVBox {
     & $exe @args
     if ($LASTEXITCODE) { throw "VirtualBox command failed ($($args[0]))" }
 }
+if($VirtualSSD){
+    if(!$Portable -or !$Internet -or !$Uefi -or !$PrepareOnly){throw 'SSD test only supports portable EFI exports'}
+    $image=python -I -B -S "$root\tests\virtual_ssd.py"
+    if($LASTEXITCODE -or !(Test-Path -LiteralPath $image -PathType Leaf)){throw 'SSD preflight failed'}
+}
+$bus=if($VirtualSSD){'SATA'}else{'IDE'}
 $hash=(Get-FileHash -LiteralPath $image -Algorithm SHA256).Hash
 $name='Aether OS - '+$hash.Substring(0,10)
 if($Internet){$name='Gxsink Native - '+$hash.Substring(0,10)}
@@ -43,7 +49,7 @@ if (!(Test-Path -LiteralPath $marker)) {
     [IO.File]::Copy($image,$raw,$false)
     if((Get-FileHash $raw).Hash -ne $hash){throw 'Image changed while copying'}
     $file=[IO.File]::OpenWrite($raw)
-    try { if($file.Length -gt 16MB){throw 'Unexpected image size'}; if (!$Uefi) {$file.SetLength(16MB)} } finally {$file.Dispose()}
+    try { if(($VirtualSSD -and $file.Length -ne 64MB) -or (!$VirtualSSD -and $file.Length -gt 16MB)){throw 'Unexpected image size'}; if (!$Uefi) {$file.SetLength(16MB)} } finally {$file.Dispose()}
     Invoke-AetherVBox convertfromraw $raw $vdi --format VDI
     Invoke-AetherVBox modifyvm $id --memory 4096 --cpus 1 --graphicscontroller vboxvga --vram 32 --nic1 none --mouse ps2 --keyboard ps2 --boot1 disk --boot2 none --boot3 none --boot4 none --ioapic on --uart1 0x3f8 4 --uartmode1 disconnected --clipboard-mode disabled --drag-and-drop disabled --audio-enabled off --audio-in off --audio-out off --vrde off --recording off --clipboard-file-transfers disabled --rtc-use-utc off
     if ($Internet) {
@@ -53,8 +59,13 @@ if (!(Test-Path -LiteralPath $marker)) {
         Invoke-AetherVBox modifyvm $id --firmware efi64 --vram 4
         Invoke-AetherVBox setextradata $id VBoxInternal2/EfiGraphicsResolution 1280x720
     }
-    Invoke-AetherVBox storagectl $id --name IDE --add ide --controller PIIX4
-    Invoke-AetherVBox storageattach $id --storagectl IDE --port 0 --device 0 --type hdd --medium $vdi
+    if($VirtualSSD){
+        Invoke-AetherVBox storagectl $id --name SATA --add sata --controller IntelAhci --portcount 1
+        Invoke-AetherVBox storageattach $id --storagectl SATA --port 0 --device 0 --type hdd --medium $vdi --nonrotational on
+    }else{
+        Invoke-AetherVBox storagectl $id --name IDE --add ide --controller PIIX4
+        Invoke-AetherVBox storageattach $id --storagectl IDE --port 0 --device 0 --type hdd --medium $vdi
+    }
     if($Workspace){
         $seed=Join-Path $vm 'empty.raw'
         $volume=Join-Path $vm 'workspace.vdi'
@@ -94,10 +105,10 @@ foreach ($setting in $required) {
 if ($info -notcontains 'VMState="poweroff"' -and $info -notcontains 'VMState="running"') {
     throw 'This launcher requires a cold boot. A saved session is preserved.'
 }
-$media=@($info | Where-Object {$_ -match '^"IDE-\d+-\d+"=' -and $_ -notmatch '="none"$'} | ForEach-Object {$_.Replace('\\','\')})
+$media=@($info | Where-Object {$_ -match '^"(IDE|SATA)-\d+-\d+"=' -and $_ -notmatch '="none"$'} | ForEach-Object {$_.Replace('\\','\')})
 if (@($info | Where-Object {$_ -match '^storagecontrollername'}).Count -ne 1 -or
     $media.Count -ne (1+[int]$Workspace.IsPresent) -or
-    $media -notcontains ('"IDE-0-0"="'+(Join-Path $vm 'boot.vdi')+'"') -or
+    $media -notcontains ('"'+$bus+'-0-0"="'+(Join-Path $vm 'boot.vdi')+'"') -or
     ($Workspace -and $media -notcontains ('"IDE-0-1"="'+(Join-Path $vm 'workspace.vdi')+'"'))) {
     throw 'Unexpected virtual disk configuration.'
 }

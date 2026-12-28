@@ -5,6 +5,7 @@ version.workspace = true
 publish = false
 
 [dependencies]
+gx-net = {path="../crates/gx-net",optional=true}
 zeroize = { version = "=1.9.2", default-features = false, features=["alloc"], optional=true }
 getrandom = { version = "=0.4.4", default-features = false, optional = true }
 smoltcp = { version = "=0.14.0", optional = true, default-features = false, features = ["medium-ethernet", "proto-ipv4", "socket-tcp"] }
@@ -16,7 +17,7 @@ linked_list_allocator = "=0.10.6"
 x86_64 = { version = "=0.15.5", default-features = false, features = ["instructions","abi_x86_interrupt"] }
 notebook = { path = "../crates/notebook" }
 [features]
-internet = ["dep:smoltcp","dep:zeroize","smoltcp/alloc","dep:getrandom"]
+internet = ["dep:gx-net","dep:smoltcp","dep:zeroize","dep:getrandom"]
 network-lab = ["dep:smoltcp"]
 native-reader = ["network-lab"]
 

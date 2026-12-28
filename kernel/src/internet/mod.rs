@@ -2,15 +2,10 @@
 mod http;
 mod tls;
 use super::{devices, nic::Nic, Serial};
-use alloc::{string::String, vec};
+use crate::arch::x86_64::isolation::net::Socket;
+use alloc::string::String;
 use core::fmt::Write;
 use http::Site;
-use smoltcp::{
-    iface::{Config, Interface, SocketHandle, SocketSet},
-    socket::tcp,
-    time::Instant,
-    wire::{EthernetAddress, IpCidr, Ipv4Address},
-};
 type Result<T> = core::result::Result<T, &'static str>;
 
 pub struct Broker<'a> {
@@ -35,15 +30,13 @@ struct Exchange {
     site: Site,
     lookup: bool,
     tls: tls::Session,
+    socket: Socket,
     deadline: u64,
     id: u32,
     last: usize,
 }
 pub struct Reader {
     dev: Nic,
-    iface: Interface,
-    sockets: SocketSet<'static>,
-    handle: Option<SocketHandle>,
     active: Option<Exchange>,
     ready: bool,
     google: bool,
@@ -54,34 +47,25 @@ fn random() -> Result<u64> {
     Ok(u64::from_le_bytes(b))
 }
 impl Reader {
-    pub fn new(mut dev: Nic) -> Self {
-        let mut config = Config::new(EthernetAddress(dev.mac).into());
-        let seed = random();
-        let ready = seed.is_ok();
-        config.random_seed = seed.unwrap_or(0);
+    pub fn new(dev: Nic) -> Self {
+        let ready = random().is_ok();
         if !ready {
             let _ = Serial.write_str("NET_DISABLED ENTROPY\n");
         }
-        let mut iface = Interface::new(config, &mut dev, Instant::ZERO);
-        iface.update_ip_addrs(|ips| {
-            ips.push(IpCidr::new(Ipv4Address::new(10, 0, 2, 15).into(), 24))
-                .unwrap()
-        });
-        iface
-            .routes_mut()
-            .add_default_ipv4_route(Ipv4Address::new(10, 0, 2, 2))
-            .unwrap();
         Self {
             dev,
-            iface,
-            sockets: SocketSet::new(vec![]),
-            handle: None,
             active: None,
             ready,
             google: false,
         }
     }
-    fn connect(&mut self, site: Site, id: u32, ip: Option<[u8; 4]>) -> Result<()> {
+    fn connect(
+        &mut self,
+        broker: &mut Broker<'_>,
+        site: Site,
+        id: u32,
+        ip: Option<[u8; 4]>,
+    ) -> Result<()> {
         if !self.ready {
             return Err("ENTROPY");
         }
@@ -91,23 +75,20 @@ impl Reader {
             site.clone()
         };
         let tls = tls::Session::new(&endpoint.host, endpoint.request())?;
-        let mut s = tcp::Socket::new(
-            tcp::SocketBuffer::new(vec![0; 32768]),
-            tcp::SocketBuffer::new(vec![0; 8192]),
-        );
-        let addr = Ipv4Address::from(ip.unwrap_or(if self.google {
-            [8, 8, 8, 8]
-        } else {
-            [1, 1, 1, 1]
-        }));
-        s.connect(
-            self.iface.context(),
-            (addr, 443),
-            49152 + (random()? % 16384) as u16,
-        )
-        .map_err(|_| "CONNECT")?;
-        self.handle = Some(self.sockets.add(s));
+        let flow = gx_net::Flow {
+            mac: self.dev.mac,
+            remote: ip.unwrap_or(if self.google { [8; 4] } else { [1; 4] }),
+            port: 49152 + (random()? % 16384) as u16,
+        };
+        let socket = Socket::open(
+            broker.memory,
+            broker.offset,
+            broker.selectors,
+            flow,
+            random()?,
+        )?;
         self.active = Some(Exchange {
+            socket,
             site,
             id,
             lookup: ip.is_none(),
@@ -118,19 +99,15 @@ impl Reader {
         Ok(())
     }
     fn stop(&mut self, broker: &mut Broker<'_>) {
-        if let Some(ex) = self.active.as_mut() {
-            ex.tls.close(broker)
+        if let Some(mut ex) = self.active.take() {
+            ex.tls.close(broker);
+            let status = if ex.socket.close(&mut self.dev, broker.memory) {
+                "TCP_REAP_OK\n"
+            } else {
+                "TCP_FRAME_DELTA\n"
+            };
+            let _ = Serial.write_str(status);
         }
-        if let Some(h) = self.handle.take() {
-            self.sockets.get_mut::<tcp::Socket>(h).abort();
-            self.iface.poll_egress(
-                Instant::from_millis((devices::ticks() * 10) as i64),
-                &mut self.dev,
-                &mut self.sockets,
-            );
-            self.sockets.remove(h);
-        }
-        self.active = None;
     }
     fn step(&mut self, broker: &mut Broker<'_>) -> Result<Option<String>> {
         let now = devices::ticks();
@@ -138,20 +115,8 @@ impl Reader {
         if now >= ex.deadline {
             return Err("TIMEOUT");
         }
-        let stamp = Instant::from_millis((now * 10) as i64);
-        self.iface.poll_maintenance(stamp);
-        for _ in 0..8 {
-            self.iface
-                .poll_ingress_single(stamp, &mut self.dev, &mut self.sockets);
-        }
-        let s = self
-            .sockets
-            .get_mut::<tcp::Socket>(self.handle.ok_or("NO_SOCKET")?);
-        if s.state() == tcp::State::Closed {
-            return Err("CLOSED");
-        }
-        if matches!(s.state(), tcp::State::Established | tcp::State::CloseWait) {
-            let end = ex.tls.poll(s, broker)?;
+        if ex.socket.poll(&mut self.dev, now)? {
+            let end = ex.tls.poll(&mut ex.socket, &mut self.dev, broker)?;
             if ex.last != ex.tls.response.len() {
                 ex.last = ex.tls.response.len();
                 let mode = if ex.lookup && self.google {
@@ -176,7 +141,7 @@ impl Reader {
                     let ip = crate::internet::http::public(&out[..n]).ok_or("ADDRESS")?;
                     let (site, id) = (ex.site.clone(), ex.id);
                     self.stop(broker);
-                    self.connect(site, id, Some(ip))?;
+                    self.connect(broker, site, id, Some(ip))?;
                     let _ = Serial.write_str("DOH_OK\n");
                     return Ok(None);
                 }
@@ -185,8 +150,7 @@ impl Reader {
                 return Err("SHORT");
             }
         }
-        self.iface
-            .poll_egress(stamp, &mut self.dev, &mut self.sockets);
+
         Ok(None)
     }
     pub fn poll(&mut self, desk: &mut desktop::Desktop, broker: &mut Broker<'_>) {
@@ -208,7 +172,7 @@ impl Reader {
             };
             desk.network_status("Checking DNS over HTTPS");
             self.google = desk.google_doh();
-            if let Err(e) = self.connect(site, id, None) {
+            if let Err(e) = self.connect(broker, site, id, None) {
                 desk.network_status(e);
                 let _ = writeln!(Serial, "NET_ERROR {e}");
                 desk.receive_page(id, "");

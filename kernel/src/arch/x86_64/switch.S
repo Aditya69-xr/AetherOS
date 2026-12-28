@@ -58,6 +58,27 @@ task_fault:
 kernel_fault:
     jmp [rip+{fault}]
 
+# Only terminate a user task. Preserve the exact original error-code
+# layout for exceptions raised in kernel mode.
+.macro trap_gate name, target, vector, error
+.global \name
+\name:
+    test byte ptr [rsp+8+8*\error], 3
+    jz 1f
+    .if \error
+    add rsp, 8
+    .endif
+    push 512+\vector
+    jmp save_context
+1:
+    jmp [rip+\target]
+.endm
+trap_gate task_de, {de}, 0, 0
+trap_gate task_db, {db}, 1, 0
+trap_gate task_np, {np}, 11, 1
+trap_gate task_ss, {ss}, 12, 1
+trap_gate task_ac, {ac}, 17, 1
+
 .global task_gp
 task_gp:
     test byte ptr [rsp+16], 3

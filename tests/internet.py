@@ -97,4 +97,6 @@ events=log.read_bytes().splitlines()
 expected=1 if expired else 4
 if events.count(b"TLS_REAP_OK")!=expected or b"TLS_FRAME_DELTA" in events:
     raise RuntimeError("Incorrect TLS process lifetime or leaked frames")
-print("PASS",expected,"TLS workers returned all frames")
+if events.count(b"TCP_REAP_OK")!=expected or b"TCP_FRAME_DELTA" in events:
+    raise RuntimeError("Incorrect TCP process lifetime or leaked frames")
+print("PASS",expected,"TLS and TCP worker pairs returned all frames")

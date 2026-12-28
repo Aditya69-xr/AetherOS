@@ -8,7 +8,7 @@ pub fn text(image: &[u8]) -> Option<&[u8]> {
 pub fn parser_text(image: &[u8]) -> Option<&[u8]> {
     segment(image, 128 * 1024, 1)
 }
-/// TLS alone has a second, writable and non-executable segment.
+/// A service worker has a second, writable and non-executable segment.
 pub fn tls_segments(image: &[u8]) -> Option<(&[u8], &[u8], usize)> {
     let code = segment(image, 4 * 1024 * 1024, 2)?;
     let header = image.get(..176)?;

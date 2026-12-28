@@ -16,7 +16,8 @@ Right Ctrl releases input on the tested Windows setup.
 
 Aether implements guest networking itself. No host reader, Python service
 or serial bridge is required. VirtualBox provides virtual hardware and NAT.
-The network stack and TLS remain privileged. The TLS provider is a prerelease.
+TCP and TLS run in separate user processes. The device driver and desktop
+still run in the kernel. The TLS provider is a prerelease.
 Only use public test data. No passwords, personal files or sensitive browsing.
 Sites see your public IP and the resolver sees requested domain names.
 VirtualBox can retain logs and saved memory on the host. Choose Power Off

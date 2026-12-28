@@ -614,6 +614,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "gx-net"
+version = "0.8.0"
+dependencies = [
+ "linked_list_allocator",
+ "smoltcp",
+]
+
+[[package]]
 name = "gx-parser"
 version = "0.8.0"
 dependencies = [
@@ -735,6 +743,7 @@ dependencies = [
  "desktop",
  "framebuffer",
  "getrandom 0.4.4",
+ "gx-net",
  "linked_list_allocator",
  "notebook",
  "smoltcp",

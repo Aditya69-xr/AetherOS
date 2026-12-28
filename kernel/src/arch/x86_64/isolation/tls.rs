@@ -2,12 +2,7 @@
 use super::*;
 use x86_64::instructions::interrupts::without_interrupts;
 
-pub struct Process {
-    task: Task,
-    offset: u64,
-    remaining: u16,
-    free: usize,
-}
+pub use super::service::Process;
 #[derive(Clone, Copy)]
 pub enum Event {
     Read(usize),
@@ -24,31 +19,15 @@ impl Process {
         selectors: (u16, u16),
         input: &[u8],
     ) -> Result<Self, &'static str> {
-        let free = memory.free();
-        let space = without_interrupts(|| {
-            memory.load(offset, 17, include_bytes!(env!("AETHER_TLS")), input)
-        })?;
-        let mut context = Context {
-            ip: space.ip,
-            sp: space.stack - 8,
-            cs: selectors.0.into(),
-            ss: selectors.1.into(),
-            flags: 0x202,
-            di: space.input,
-            ..Context::default()
-        };
-        context.remaining[0] = input.len() as u64;
-        Ok(Self {
-            task: Task {
-                space,
-                context,
-                pid: 18,
-                slices: 0,
-            },
+        Self::launch(
+            memory,
             offset,
-            remaining: 512,
-            free,
-        })
+            selectors,
+            input,
+            18,
+            include_bytes!(env!("AETHER_TLS")),
+            512,
+        )
     }
     pub fn resume(&mut self, ack: Option<usize>) -> Result<Event, &'static str> {
         self.remaining = self.remaining.checked_sub(1).ok_or("TLS_LIMIT")?;
@@ -72,21 +51,7 @@ impl Process {
             _ => Err("TLS_IPC"),
         }
     }
-    pub fn mailbox(&mut self) -> &mut [u8; 4096] {
-        let frame = self.task.space.output.expect("TLS mailbox");
-        let addr = VirtAddr::new(self.offset) + frame.start_address().as_u64();
-        // SAFETY: stopped worker, one exclusive frame owned by this process.
-        // The mutable borrow ends before the next dispatch or release.
-        unsafe { &mut *addr.as_mut_ptr() }
-    }
-    pub fn reap(self, memory: &mut Memory) -> bool {
-        memory
-            .reap(self.offset, self.task.space)
-            .unwrap_or_else(|s| crate::fail(s));
-        memory.free() == self.free
-    }
 }
-
 /// Check the real worker before the NIC starts. The host length exceeds
 /// the supplied argument page contents. No I/O should be requested.
 pub(super) fn check(

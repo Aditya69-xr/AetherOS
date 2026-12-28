@@ -120,6 +120,9 @@ fn boot(info: &'static mut BootInfo) -> ! {
     let mut desk = Desktop::new(m.width as i32, m.height as i32, stats());
     desk.set_clock(rtc, 0);
     let mut sync = 30;
+    #[cfg(feature = "internet")]
+    let _ = writeln!(Serial, "NOTES_OK ram");
+    #[cfg(not(feature = "internet"))]
     let mut notebook =
         match arch::x86_64::disk::NotesDisk::identify().and_then(notebook::Notebook::mount) {
             Ok((disk, notes)) => {
@@ -150,10 +153,7 @@ fn boot(info: &'static mut BootInfo) -> ! {
     };
     #[cfg(feature = "internet")]
     let mut net = {
-        if notebook.is_some()
-            || adapter.mac != CLIENT
-            || arch::x86_64::display::resolver().is_some()
-        {
+        if adapter.mac != CLIENT || arch::x86_64::display::resolver().is_some() {
             fail("internet profile mismatch")
         }
         desk.enable_reader(desktop::NATIVE);
@@ -202,6 +202,7 @@ fn boot(info: &'static mut BootInfo) -> ! {
                     arch::x86_64::isolation::route(&mut memory, offset, selectors, address)
                 })
             }
+            #[cfg(not(feature = "internet"))]
             if let Some(disk) = notebook.as_mut() {
                 desk.save_pending(|id, text| match disk.save(id, text) {
                     Ok(()) => true,

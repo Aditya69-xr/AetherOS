@@ -1,3 +1,4 @@
+param([switch]$VirtualSSD)
 # Only use with locally generated, trusted Aether test images.
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
@@ -12,6 +13,12 @@ Expand-Archive -LiteralPath $zip -DestinationPath $dir
 $config=(Get-ChildItem -LiteralPath $dir -Filter '*.vbox').FullName
 $id=([xml](Get-Content -LiteralPath $config -Raw)).VirtualBox.Machine.uuid.Trim('{}')
 $expected=(Get-FileHash "$root\target\internet\target\aether\aether-uefi.img").Hash
+if($VirtualSSD){
+    $vm=[xml](Get-Content -LiteralPath $config -Raw)
+    $controllers=$vm.VirtualBox.Machine.Hardware.StorageControllers.StorageController
+    if($controllers.name -ne "SATA" -or $controllers.type -ne "AHCI" -or $controllers.AttachedDevice.nonrotational -ne "true"){throw 'Expected one AHCI SSD'}
+    $expected=(Get-FileHash (Join-Path (Split-Path $zip) "$($vm.VirtualBox.Machine.name)\boot.raw")).Hash
+}
 Invoke-PortableCheck clonemedium disk "$dir\boot.vdi" "$dir\verified.img" --format RAW
 if ((Get-FileHash "$dir\verified.img").Hash -ne $expected) {throw 'Different boot disk'}
 Invoke-PortableCheck registervm $config

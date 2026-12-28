@@ -1,8 +1,8 @@
 use super::{http, Broker, Result};
+use super::{Nic, Socket};
 use crate::arch::x86_64::isolation::tls::{Event, Process};
 use alloc::{string::String, vec::Vec};
 use core::fmt::Write;
-use smoltcp::socket::tcp;
 use zeroize::{Zeroize, Zeroizing};
 
 pub struct Session {
@@ -45,7 +45,7 @@ impl Session {
             let _ = super::Serial.write_str(status);
         }
     }
-    pub fn poll(&mut self, s: &mut tcp::Socket<'_>, broker: &mut Broker<'_>) -> Result<bool> {
+    pub fn poll(&mut self, s: &mut Socket, dev: &mut Nic, broker: &mut Broker<'_>) -> Result<bool> {
         if self.worker.is_none() {
             self.worker = Some(Process::spawn(
                 broker.memory,
@@ -63,25 +63,18 @@ impl Session {
             };
             match event {
                 Event::Read(n) => {
-                    if !s.can_recv() {
-                        if s.state() == tcp::State::CloseWait {
+                    let got = s.read(dev, &mut w.mailbox()[..n])?;
+                    if got == 0 {
+                        if s.eof() {
                             return Ok(true);
                         }
                         self.pending = Some(event);
                         break;
                     }
-                    let got = s.recv_slice(&mut w.mailbox()[..n]).map_err(|_| "RECV")?;
-                    if got == 0 {
-                        return Err("EOF");
-                    }
                     self.ack = Some(got);
                 }
                 Event::Send(n) => {
-                    if s.can_send() {
-                        self.sent += s
-                            .send_slice(&w.mailbox()[self.sent..n])
-                            .map_err(|_| "SEND")?;
-                    }
+                    self.sent += s.send(dev, &w.mailbox()[self.sent..n])?;
                     if self.sent < n {
                         self.pending = Some(event);
                         break;

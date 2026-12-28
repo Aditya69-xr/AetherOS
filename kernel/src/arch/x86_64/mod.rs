@@ -61,4 +61,5 @@ pub fn halt() -> ! {
         }
     }
 }
+#[cfg(not(feature = "internet"))]
 pub mod disk;

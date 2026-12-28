@@ -1,6 +1,10 @@
 //! Single-core scheduler for the embedded, integer-only acceptance executable.
 //! Only built-in integer-only workers can run.
 #[cfg(feature = "internet")]
+pub mod net;
+#[cfg(feature = "internet")]
+mod service;
+#[cfg(feature = "internet")]
 pub mod tls;
 use super::memory::{Memory, Space, KERNEL_TEST};
 use core::sync::atomic::{AtomicU64, Ordering};
@@ -8,16 +12,26 @@ use x86_64::{
     registers::control::Cr3, structures::idt::InterruptDescriptorTable, PrivilegeLevel, VirtAddr,
 };
 
+static DE: AtomicU64 = AtomicU64::new(0);
+static DB: AtomicU64 = AtomicU64::new(0);
+static NP: AtomicU64 = AtomicU64::new(0);
+static SS: AtomicU64 = AtomicU64::new(0);
+static AC: AtomicU64 = AtomicU64::new(0);
 static GP: AtomicU64 = AtomicU64::new(0);
 static UD: AtomicU64 = AtomicU64::new(0);
 static NM: AtomicU64 = AtomicU64::new(0);
 static TIMER: AtomicU64 = AtomicU64::new(0);
 static FAULT: AtomicU64 = AtomicU64::new(0);
 const ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/worker.elf"));
-core::arch::global_asm!(include_str!("switch.S"),timer=sym TIMER,fault=sym FAULT,gp=sym GP,ud=sym UD,nm=sym NM);
+core::arch::global_asm!(include_str!("switch.S"),timer=sym TIMER,fault=sym FAULT,gp=sym GP,ud=sym UD,nm=sym NM,de=sym DE,db=sym DB,np=sym NP,ss=sym SS,ac=sym AC);
 
 extern "C" {
     fn dispatch_user(ctx: *mut Context) -> u64;
+    fn task_de();
+    fn task_db();
+    fn task_np();
+    fn task_ss();
+    fn task_ac();
     fn task_gp();
     fn task_ud();
     fn task_nm();
@@ -32,6 +46,30 @@ pub(super) fn install(idt: &mut InterruptDescriptorTable) {
     // SAFETY: each assembly gate consumes the correct hardware stack frame.
     // Kernel timer and page faults tail-call the original handlers unchanged.
     unsafe {
+        DE.store(idt.divide_error.handler_addr().as_u64(), Ordering::SeqCst);
+        idt.divide_error
+            .set_handler_addr(VirtAddr::from_ptr(task_de as *const ()));
+        DB.store(idt.debug.handler_addr().as_u64(), Ordering::SeqCst);
+        idt.debug
+            .set_handler_addr(VirtAddr::from_ptr(task_db as *const ()));
+        NP.store(
+            idt.segment_not_present.handler_addr().as_u64(),
+            Ordering::SeqCst,
+        );
+        idt.segment_not_present
+            .set_handler_addr(VirtAddr::from_ptr(task_np as *const ()));
+        SS.store(
+            idt.stack_segment_fault.handler_addr().as_u64(),
+            Ordering::SeqCst,
+        );
+        idt.stack_segment_fault
+            .set_handler_addr(VirtAddr::from_ptr(task_ss as *const ()));
+        AC.store(
+            idt.alignment_check.handler_addr().as_u64(),
+            Ordering::SeqCst,
+        );
+        idt.alignment_check
+            .set_handler_addr(VirtAddr::from_ptr(task_ac as *const ()));
         GP.store(
             idt.general_protection_fault.handler_addr().as_u64(),
             Ordering::SeqCst,
@@ -103,15 +141,17 @@ impl Task {
                     ctx.ax = self.pid;
                     None
                 } // getpid
+                12..=14 if self.pid == 19 => Some(Exit::Service),
                 9..=11 if self.pid == 18 => Some(Exit::Service),
                 3..=8 if matches!(self.pid, 9 | 10) => Some(Exit::Service),
                 _ => Some(Exit::Denied),
             },
             2 => {
                 self.slices += 1;
-                (self.slices >= if self.pid == 18 { 50 } else { 3 }).then_some(Exit::Budget)
+                (self.slices >= if matches!(self.pid, 18 | 19) { 50 } else { 3 })
+                    .then_some(Exit::Budget)
             }
-            518 | 519 | 525 => Some(Exit::Trap(event - 512)),
+            512 | 513 | 518 | 519 | 523 | 524 | 525 | 529 => Some(Exit::Trap(event - 512)),
             n if n & 256 != 0 => Some(Exit::Fault(n & !256, ctx.address)),
             _ => return Err("bad scheduler event"),
         })
@@ -314,9 +354,10 @@ pub(super) fn check(
             return Err("isolated address check");
         }
     }
-    for (pid, vector) in [(11, 6), (12, 13), (13, 7)] {
+    for (pid, vector) in [(11, 6), (12, 13), (13, 7), (14, 0), (14, 1)] {
         let space = memory.load(offset, pid - 1, ELF, &[])?;
         let context = Context {
+            di: vector,
             ip: space.ip,
             sp: space.stack,
             cs: selectors.0.into(),
@@ -363,6 +404,7 @@ pub(super) fn check(
     #[cfg(feature = "internet")]
     {
         tls::check(memory, offset, selectors)?;
+        net::check(memory, offset, selectors)?;
         // Exercise the actual parser, including the separate output page,
         // before allowing public traffic. check() verifies frame recovery.
         let mut output = [0xa5; 4096];

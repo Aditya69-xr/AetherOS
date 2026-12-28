@@ -4,7 +4,7 @@ This edition still identifies as Aether 0.8.0. M11 is the project label for the 
 
 ## Start
 
-Extract the portable VM and open its .vbox file with Oracle VirtualBox. Keep boot.vdi alongside it. The guest requires 4 GiB of RAM. Allow extra memory for the host. This profile was tested on VirtualBox 7.2.20 for Windows with one virtual CPU, EFI64, a UTC RTC, a CPU exposing RDRAND and the default NAT subnet. The VM has an IDE boot disk and no workspace disk. Choose Power Off rather than saving the VM state.
+Extract the portable VM and open its .vbox file with Oracle VirtualBox. Keep boot.vdi alongside it. The guest requires 4 GiB of RAM. Allow extra memory for the host. This profile was tested on VirtualBox 7.2.20 for Windows with one virtual CPU, EFI64, a UTC RTC, a CPU exposing RDRAND and the default NAT subnet. The regular profile uses IDE. The M12 virtual SSD profile uses a single 64 MiB nonrotational SATA disk on an AHCI controller. Neither profile mounts a workspace disk. The internet kernel omits the offline notes driver. Choose Power Off rather than saving the VM state.
 
 The source bundle also contains two Windows VM launchers. Run-Aether-Independent.cmd selects the native EFI64 disk. Run-VirtualBox-Native-Internet.cmd selects BIOS. The ported firmware images are distinct from the offline desktop and legacy Windows-assisted Reader. The launchers set up virtual hardware. There is no guest browser fallback to COM2, Python, Edge or a Windows networking service. The guest still depends on the hypervisor for the virtual machine and NAT.
 
@@ -26,7 +26,9 @@ HTTP framing, DNS answer parsing, passive HTML and YouTube metadata extraction u
 
 Each resolver and origin connection runs rustls in its own ring 3 address space with read-only arguments, an RX image, private RW/NX data and stack, and a single 4 KiB NX mailbox. The kernel limits transfers to the current TCP socket, caps dispatches and timer slices, and wipes worker pages on release. The worker receives a snapshot of guest UTC for certificate checks. It remains trusted for the authenticity of plaintext and can use its assigned connection. A compromised worker could misrepresent the server response. Frame recovery does not prove erasure of every other copy of user data.
 
-The NIC, TCP, screen compositor and desktop apps still run in the kernel. There is no complete per-site renderer isolation or independently sandboxed network process. The resolver can observe hostnames. The network can observe IPs and TLS server names. Sites can see the public IP. No protection against host monitoring, saved VM memory, a malicious hypervisor or a privileged guest bug is claimed. Test captures under target are local artifacts and are excluded from the release.
+The gx-net worker owns IPv4, ARP, TCP and socket buffers in a separate ring 3 address space for each connection. The kernel checks Ethernet addresses, IPs, fragmentation, lengths and ports on both ingress and egress. Only the current HTTPS flow and gateway ARP can pass. This depends on the default VirtualBox gateway MAC 52:54:00:12:35:00. The worker cannot access the NIC directly. The boot test deliberately terminates a worker on an invalid command and tests the next worker with an in-memory packet sink. The scheduler contains divide and debug exceptions, tested at boot. The segment and alignment exception gates have no direct injection test.
+
+The NIC driver, request policy, message broker, screen compositor and desktop apps still run in the kernel. There is no complete per-site renderer isolation. A compromised TCP process could disrupt the assigned connection or send arbitrary data to that endpoint. The resolver can observe hostnames. The network can observe IPs and TLS server names. Sites can see the public IP. No protection against host monitoring, saved VM memory, a malicious hypervisor or a privileged guest bug is claimed. Test captures under target are local artifacts and are excluded from the release.
 
 ## Security and release gates
 
@@ -36,14 +38,18 @@ There is no production signed installer, rollback-resistant version store, encry
 
 ## Validation on the preview
 
-* 68 Rust tests passed, including parser mutations, DNS aliases, numeric and private address rejection, HTTP framing, clock validation, tab cancellation and the net command. Formatting and Clippy passed. The cached source checker matched 171 archives and 8246 packaged files.
+* 70 Rust tests passed, including parser mutations, DNS aliases, numeric and private address rejection, HTTP framing, clock validation, tab cancellation and the net command. Formatting and Clippy passed. The cached source checker matched 171 archives and 8246 packaged files.
 * EFI64 with Cloudflare and BIOS with Google each loaded example.com and the YouTube metadata inside the guest. The capture test requires exactly four outbound TLS connections for each two-page run and one for the bad-clock run. It checks frame recovery after each connection. The tests checked outbound TLS client names and ports, the paired resolver and site flows, no additional connections, and no request while typing an address. A deliberately advanced guest clock caused certificate rejection after only the resolver flow. The test restored the clock and disconnected diagnostic logging. Packet tests cover the guest adapter during the test window only.
-* The extracted portable VDI converted back to the exact raw EFI disk hash. A fresh boot loaded example.org with disconnected COM1 and disabled COM2. The portable bundle has no Python or Windows launcher.
-* The ordinary offline guest passed an empty capture test, private restart, desktop input and two restarts. A separate QEMU run measured 18.3 ms median and 21.4 ms p95 over 20 keys including capture at 1600 by 900. These are offline QEMU results. They do not measure native web latency or video performance.
+* The extracted SSD VDI converted back to the exact generated SATA disk hash. A fresh boot loaded example.org with disconnected COM1 and disabled COM2. The portable bundle has no Python or Windows launcher.
+* In the earlier baseline the ordinary offline guest passed an empty capture test, private restart, desktop input and two restarts. A separate QEMU run measured 18.3 ms median and 21.4 ms p95 over 20 keys including capture at 1600 by 900. These are offline QEMU results. They do not measure native web latency or video performance.
 
 * The read-only M12 preflight verifies both GPT copies, FAT12 allocation chains, the EFI executable format and equality with the local kernel build. It rejects nine in-memory corruptions. It is specific to this image layout and does not establish authenticity, Secure Boot support or SSD compatibility.
 
 See the [roadmap](roadmap.md) for open work.
+
+## M12 virtual SSD
+
+The disposable image builder copies the checked 4 MiB EFI filesystem to LBA 2048, adjusts the hidden-sector count, rewrites the protective MBR, moves the backup GPT to the final sector and checks both CRCs and the kernel bytes. The remaining space is unallocated. The image is a small VirtualBox firmware test fixture. Firmware reads the boot files before the kernel starts. Aether has no runtime AHCI or NVMe filesystem driver in this build. Do not write this image to physical media.
 
 ## Reproduce
 
@@ -57,8 +63,8 @@ python -I -B -S tests/uefi_image.py
 python -I -B -S tests/internet.py --uefi
 python -I -B -S tests/internet.py --google
 python -I -B -S tests/internet.py --uefi --expired
-.\scripts\virtualbox.ps1 -Internet -Uefi -PrepareOnly -Portable *>target/portable.log
-.\tests\portable.ps1
+.\scripts\virtualbox.ps1 -Internet -Uefi -PrepareOnly -Portable -VirtualSSD *>target/portable.log
+.\tests\portable.ps1 -VirtualSSD
 ~~~
 
 The portable test outputs a screenshot path for manual inspection. The native UEFI disk is target/internet/target/aether/aether-uefi.img and the BIOS disk is target/internet/target/aether/aether.img. Portable export creates a fresh machine and unregisters it without deleting its disk. Both the portable export and the source archive are unsigned development bundles.
