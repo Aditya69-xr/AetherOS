@@ -44,7 +44,10 @@ try {
             if(!$events -or $events -notmatch 'GPT_MIRRORS_OK' -or $events -notmatch 'STORAGE_READ_OK AHCI' -or $events -notmatch 'AETHER_READY'){
                 throw "Guest SATA check failed. See $serial"
             }
-            Write-Output 'PASS VirtualBox AHCI guest GPT read'
+            $kernel="$root\target\internet\target\x86_64-unknown-none\release\kernel"
+            $marker=python -I -S -B -c 'import sys,zlib; data=open(sys.argv[1],"rb").read(); print("FAT_KERNEL_OK %d %08x"%(len(data),zlib.crc32(data)))' $kernel
+            if($LASTEXITCODE -or !$marker -or !$events.Contains($marker)){throw "Guest FAT read failed. See $serial"}
+            Write-Output "PASS VirtualBox AHCI guest GPT and FAT read $marker"
             function Wait-VideoEvent($token,$count=1){
                 $deadline=(Get-Date).AddSeconds(45)
                 do {

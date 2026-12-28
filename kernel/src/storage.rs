@@ -189,8 +189,8 @@ fn nvme(r: &Region, a: &Arena) -> Result<()> {
         Ok(())
     })
 }
-// Read only known LBAs from the two generated layouts. No address from an
-// untrusted partition entry is used to program DMA.
+// Geometry is fixed by the build profile. Filesystem offsets are constrained
+// to the validated ESP and the DMA buffer never comes from disk metadata.
 fn verify(a: &Arena, mut submit: impl FnMut(u32) -> Result<()>) -> Result<()> {
     let (last, esp, count) = if cfg!(feature = "internet") {
         (131071u32, 2048u32, 8192u32)
@@ -259,13 +259,26 @@ fn verify(a: &Arena, mut submit: impl FnMut(u32) -> Result<()>) -> Result<()> {
     {
         return Err("EFI partition");
     }
-    let boot = read(esp)?;
-    if boot[510..] != [85, 170]
-        || boot[11..13] != [0, 2]
-        || boot[19..21] != (count as u16).to_le_bytes()
-        || &boot[54..62] != b"FAT12   "
-    {
-        return Err("EFI sector");
-    }
+    let mut digest = CRC.digest();
+    let mut first = true;
+    let length = aether_memory::fat12::read_root(
+        count,
+        b"KERNEL~1   ",
+        |relative| {
+            if relative >= count {
+                return Err("ESP bounds");
+            }
+            read(esp + relative)
+        },
+        |bytes| {
+            if first && !bytes.starts_with(b"\x7fELF\x02\x01\x01") {
+                return Err("kernel header");
+            }
+            first = false;
+            digest.update(bytes);
+            Ok(())
+        },
+    )?;
+    let _ = writeln!(Serial, "FAT_KERNEL_OK {length} {:08x}", digest.finalize());
     Ok(())
 }

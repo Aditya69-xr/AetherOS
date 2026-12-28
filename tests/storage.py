@@ -10,6 +10,9 @@ from zlib import crc32
 import runpy
 audio="--audio" in sys.argv
 negative="--bad-mirror" in sys.argv
+bad_fat="--bad-fat" in sys.argv
+if negative and bad_fat:
+    raise ValueError("select a single corruption test")
 
 root=Path(__file__).resolve().parents[1]
 qemu=root/".tools/qemu"
@@ -35,6 +38,10 @@ for mode,devices in [
         payload[-512+56]^=1
         struct.pack_into("<I",payload,len(payload)-512+16,0)
         struct.pack_into("<I",payload,len(payload)-512+16,crc32(payload[-512:-420]))
+    if bad_fat:
+        # Change only a high unused entry in the second FAT. The boot files
+        # remain readable, so the guest must detect the mismatch independently.
+        payload[(34+1+6)*512+3000]^=1
     disk.write_bytes(payload)
     cmd=[qemu/"qemu-system-x86_64.exe","-machine","pc,accel=tcg","-cpu","max","-m","4096","-smp","1",
          "-display","none","-vga","none","-device","VGA,vgamem_mb=4,xres=1280,yres=800","-nic","none","-monitor","none","-no-reboot",
@@ -67,6 +74,15 @@ for mode,devices in [
             raise RuntimeError(("mirror mismatch was not rejected",mode,data[-350:]))
         print("PASS",mode,"rejected inconsistent GPT identity")
         continue
+    if bad_fat:
+        if b"AETHER_FAIL FAT mirrors" not in data or b"AETHER_READY" in data:
+            raise RuntimeError(("FAT mismatch was not rejected",mode,data[-350:]))
+        print("PASS",mode,"rejected divergent FAT")
+        continue
+    marker=f"FAT_KERNEL_OK {len(kernel)} {crc32(kernel):08x}".encode()
+    if marker not in data:
+        raise RuntimeError(("kernel file mismatch",mode,data[-420:]))
+    print("PASS",mode,marker.decode())
     if b"GPT_MIRRORS_OK" not in data or b"AETHER_READY" not in data or b"STORAGE_READ_OK "+mode.encode() not in data:
         raise RuntimeError((mode,data[-420:]))
     if audio:

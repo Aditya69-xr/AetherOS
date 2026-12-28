@@ -3,6 +3,7 @@
 
 pub mod document;
 pub mod elf;
+pub mod fat12;
 pub mod service;
 pub const PAGE: u64 = 4096;
 

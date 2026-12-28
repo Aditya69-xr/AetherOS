@@ -20,7 +20,7 @@ Aether implements guest networking itself. No host reader, Python service
 or serial bridge is required. VirtualBox provides virtual hardware and NAT.
 TCP and TLS run in separate user processes. The device driver and desktop
 still run in the kernel. The TLS port is experimental and relies on CPU entropy.
-The virtual SATA profile reads both GPT copies and checks the EFI sector.
+The SATA test reads both GPT and FAT copies and the kernel file at boot.
 Only use public test data. No passwords, personal files or sensitive browsing.
 Sites see your public IP and the resolver sees requested domain names.
 VirtualBox can retain logs and saved memory on the host. Choose Power Off
