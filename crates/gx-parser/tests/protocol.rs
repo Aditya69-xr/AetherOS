@@ -38,6 +38,30 @@ fn current_utc_only() {
     }
 }
 #[test]
+fn clock_rollback_or_invalid_sample_cannot_reset_the_trust_floor() {
+    let mut guard = http::ClockGuard::default();
+    let date = 2026010100000;
+    assert_eq!(guard.check(Some(date + 40), 5), Some(1767225640));
+    assert_eq!(guard.check(None, 6), None);
+    assert_eq!(guard.check(Some(0), 7), None);
+    assert_eq!(guard.check(Some(date + 39), 8), None);
+    assert_eq!(guard.check(Some(date + 42), 105), Some(1767225642));
+    assert_eq!(guard.check(Some(date + 43), 104), None);
+    assert_eq!(guard.check(Some(date + 41), 106), None);
+}
+#[test]
+fn frequent_checks_cannot_hide_a_stalled_clock() {
+    let mut guard = http::ClockGuard::default();
+    let date = 2026123186399;
+    for tick in 0..300 {
+        assert!(guard.check(Some(date), tick).is_some());
+    }
+    assert_eq!(guard.check(Some(date), 300), None);
+    assert!(guard.check(Some(2027010100002), 301).is_some());
+    assert!(guard.check(Some(2027010110002), 302).is_some());
+    assert_eq!(guard.check(Some(2027010110002), 602), None);
+}
+#[test]
 fn request_policy() {
     let mut out = [0; 4096];
     assert_eq!(parse(b"\x06https://example.com/path", &mut out), Ok(11));

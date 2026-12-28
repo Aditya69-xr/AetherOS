@@ -21,6 +21,7 @@ notebook = { path = "../crates/notebook" }
 cancel-lab = ["internet"]
 storage-lab = ["dep:crc"]
 audio-lab = ["storage-lab"]
+journal-lab = ["storage-lab"]
 internet = ["storage-lab","dep:gx-net","dep:smoltcp","dep:zeroize","dep:getrandom"]
 network-lab = ["dep:smoltcp"]
 native-reader = ["network-lab"]

@@ -1,4 +1,4 @@
-use super::{http, Broker, Result};
+use super::{Broker, Result};
 use super::{Nic, Socket};
 use crate::arch::x86_64::isolation::tls::{Event, Process};
 use alloc::vec::Vec;
@@ -18,8 +18,7 @@ impl Session {
     pub fn waiting_for_peer(&self) -> bool {
         matches!(self.pending, Some(Event::Read(_))) && self.response.is_empty()
     }
-    pub fn new(url: &str, mode: u8) -> Result<Self> {
-        let time = http::epoch(crate::arch::x86_64::rtc::read().ok_or("CLOCK")?).ok_or("CLOCK")?;
+    pub fn new(url: &str, mode: u8, time: u64) -> Result<Self> {
         let len = 9 + url.len();
         if url.len() > 96 || mode > 2 {
             return Err("LIMIT");

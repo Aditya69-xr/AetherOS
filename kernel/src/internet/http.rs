@@ -27,6 +27,31 @@ pub fn epoch(packed: u64) -> Option<u64> {
     Some((years + months[..month as usize - 1].iter().sum::<u64>() + day - 1) * 86400 + sec)
 }
 
+// Compare the CMOS clock with elapsed PIT time across connections and desktop
+// restarts. Neither source is authenticated and this state lasts one boot.
+#[derive(Default)]
+pub struct ClockGuard {
+    anchor: Option<(u64, u64)>,
+    last: (u64, u64),
+}
+impl ClockGuard {
+    pub fn check(&mut self, rtc: Option<u64>, ticks: u64) -> Option<u64> {
+        let now = epoch(rtc?)?;
+        let (utc, start) = self.anchor.unwrap_or((now, ticks));
+        let expected = utc + ticks.checked_sub(start)? / 100;
+        // Allow second rounding and scheduling jitter, never a backwards step.
+        if ticks < self.last.1 || now < self.last.0 || now + 2 < expected {
+            return None;
+        }
+        // PIT interrupts can be lost during VM suspension.
+        if self.anchor.is_none() || now > expected {
+            self.anchor = Some((now, ticks));
+        }
+        self.last = (now, ticks);
+        Some(now)
+    }
+}
+
 // The parser is untrusted. Never let it route TLS to a local service.
 pub fn public(data: &[u8]) -> Option<[u8; 4]> {
     let bytes: [u8; 4] = data.try_into().ok()?;

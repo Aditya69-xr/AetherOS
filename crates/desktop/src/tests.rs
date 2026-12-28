@@ -369,8 +369,12 @@ fn private_commands_and_discard_confirmation() {
     d.key(Ctrl(b's'));
     d.clipboard = "secret".into();
     d.key(Alt(b'p'));
+    assert!(!d.confirms_private_reset(Enter));
     d.key(ShiftCtrl(b'x'));
+    assert!(!d.confirms_private_reset(Esc));
+    assert!(d.confirms_private_reset(Enter));
     d.key(Esc);
+    assert!(!d.confirms_private_reset(Enter));
     assert_eq!(d.spaces[d.space].note.text, "secret");
     d.key(Alt(b'p'));
     d.key(ShiftCtrl(b'x'));
@@ -389,6 +393,7 @@ fn persistent_notes_cannot_be_reset_from_privacy_panel() {
     d.key(ShiftCtrl(b'x'));
     d.key(Enter);
     assert!(d.privacy && !d.reset_armed);
+    assert!(!d.confirms_private_reset(Enter));
     assert_eq!(d.spaces[0].note.text, "keep");
 }
 

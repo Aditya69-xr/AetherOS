@@ -28,6 +28,9 @@ static DROPPED: AtomicUsize = AtomicUsize::new(0);
 static TICKS: AtomicU64 = AtomicU64::new(0);
 static BREAKPOINTS: AtomicUsize = AtomicUsize::new(0);
 
+pub(super) fn user_tick() {
+    TICKS.fetch_add(1, Relaxed);
+}
 pub fn ticks() -> u64 {
     TICKS.load(Relaxed)
 }
@@ -39,7 +42,8 @@ pub fn pop() -> Option<(bool, u8)> {
     if r == WRITE.load(Acquire) {
         return None;
     }
-    let v = QUEUE[r].load(Relaxed);
+    // Discard the scan code before releasing the slot to the interrupt handler.
+    let v = QUEUE[r].swap(0, Relaxed);
     READ.store((r + 1) % CAP, Release);
     Some((v & 256 != 0, v as u8))
 }

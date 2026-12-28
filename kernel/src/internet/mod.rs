@@ -63,6 +63,7 @@ struct Exchange {
 }
 pub struct Reader {
     dev: Nic,
+    clock: http::ClockGuard,
     active: Option<Exchange>,
     ready: bool,
     google: bool,
@@ -80,8 +81,11 @@ impl Reader {
         if !ready {
             let _ = Serial.write_str("NET_DISABLED ENTROPY\n");
         }
+        let mut clock = http::ClockGuard::default();
+        let _ = clock.check(crate::arch::x86_64::rtc::read(), devices::ticks());
         Self {
             dev,
+            clock,
             active: None,
             ready,
             google: false,
@@ -104,7 +108,11 @@ impl Reader {
         } else {
             1 + u8::from(self.google)
         };
-        let tls = tls::Session::new(&site.url, mode)?;
+        let time = self
+            .clock
+            .check(crate::arch::x86_64::rtc::read(), devices::ticks())
+            .ok_or("CLOCK")?;
+        let tls = tls::Session::new(&site.url, mode, time)?;
         let flow = gx_net::Flow {
             mac: self.dev.mac,
             remote: ip.unwrap_or(if self.google { [8; 4] } else { [1; 4] }),
@@ -200,7 +208,14 @@ impl Reader {
 
         Ok(None)
     }
-    pub fn poll(&mut self, desk: &mut desktop::Desktop, broker: &mut Broker<'_>) {
+    pub fn revoke(&mut self, broker: &mut Broker<'_>) {
+        self.stop(broker, false);
+    }
+    pub fn poll(
+        &mut self,
+        desk: &mut crate::arch::x86_64::isolation::ui::Portal,
+        broker: &mut Broker<'_>,
+    ) {
         let id = if let Some(ex) = &self.active {
             if !desk.awaiting(ex.id) {
                 #[cfg(feature = "cancel-lab")]

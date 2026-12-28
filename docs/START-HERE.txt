@@ -16,13 +16,17 @@ Press Alt + W to close the browser. Alt + T opens Terminal. Enter net
 to see the network profile and connection status without sending traffic.
 Try echo alpha beta > /tmp/demo, followed by wc /tmp/demo. The wc,
 head and tail tools process the selected text in a separate guest process.
-Press Alt + P for privacy controls. Close Gxsink to cancel open requests.
+Alt + P closes Gxsink and opens privacy controls. To discard the entire
+desktop session, press Ctrl + Shift + X there and confirm with Enter.
+Esc cancels. A reset discards all unsaved work, notes and RAM files.
+A desktop crash can also discard this work.
 Right Ctrl releases input on the tested Windows setup.
 
 Aether implements guest networking itself. No host reader, Python service
 or serial bridge is required. VirtualBox provides virtual hardware and NAT.
-TCP and TLS run in separate user processes. The device driver and desktop
-still run in the kernel. The TLS port is experimental and relies on CPU entropy.
+The desktop, TCP and TLS run in separate user processes. Apps still share
+one desktop process. Device drivers and display output run in the kernel.
+The TLS port is experimental and relies on CPU entropy.
 The SATA test reads both GPT and FAT copies, the EFI loader and the kernel.
 Only use public test data. No passwords, personal files or sensitive browsing.
 Sites see your public IP and the resolver sees requested domain names.

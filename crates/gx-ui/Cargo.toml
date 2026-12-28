@@ -1,0 +1,21 @@
+[package]
+name = "gx-ui"
+edition = "2021"
+version.workspace = true
+publish = false
+
+[features]
+guest = []
+fault-lab = ["guest"]
+
+[[bin]]
+name = "gx-ui"
+required-features = ["guest"]
+test = false
+bench = false
+
+[dependencies]
+desktop = {path="../desktop"}
+aether-memory = {path="../memory"}
+linked_list_allocator = "=0.10.6"
+zeroize = {version="=1.9.2", default-features=false, features=["alloc"]}

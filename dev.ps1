@@ -38,6 +38,8 @@ Invoke-AetherEnvironment $PSScriptRoot {
     }
     if ($Task -eq 'lint') {
         Invoke-AetherNative $cargo fmt --all '--' --check
+        Invoke-AetherNative $cargo clippy --locked --release -p gx-ui --features fault-lab --bin gx-ui --target x86_64-unknown-none '--' -D warnings
+        Invoke-AetherNative $cargo clippy --locked --release -p kernel --features journal-lab --bin kernel --target x86_64-unknown-none '--' -D warnings
         Invoke-AetherNative $cargo clippy --locked -p gx-parser --lib --test protocol '--' -D warnings
         Invoke-AetherNative $cargo clippy --locked --release -p gx-video -p gx-net -p framebuffer -p boot-log -p aether-memory -p desktop -p notebook -p xtask --all-targets '--' -D warnings
         Invoke-AetherNative $cargo clippy --locked --release -p kernel --target x86_64-unknown-none '--' -D warnings

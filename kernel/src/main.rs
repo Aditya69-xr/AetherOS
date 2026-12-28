@@ -122,181 +122,176 @@ fn boot(info: &'static mut BootInfo) -> ! {
         "IRQ_OK breakpoint=1 timer={} ps2=2",
         devices::ticks()
     );
-    use desktop::{
-        input::{Keyboard, Mouse},
-        Desktop, Stats,
-    };
     if !(640..=1920).contains(&m.width) || !(400..=1080).contains(&m.height) {
         fail("unsupported desktop resolution")
     }
-    let free = memory.free();
-    let usable = memory.usable;
-    let stats = || Stats {
-        usable,
-        free,
-        heap: memory::HEAP_BYTES,
-        used: memory::used(),
-        seconds: devices::ticks() / 100,
-    };
-    let mut desk = Desktop::new(m.width as i32, m.height as i32, stats());
-    desk.set_clock(rtc, 0);
-    let mut sync = 30;
     #[cfg(feature = "internet")]
-    let _ = writeln!(Serial, "NOTES_OK ram");
-    #[cfg(not(feature = "internet"))]
-    let mut notebook =
-        match arch::x86_64::disk::NotesDisk::identify().and_then(notebook::Notebook::mount) {
-            Ok((disk, notes)) => {
-                let [study, build, focus, layout, home] = notes;
-                desk.load_notes([study, build, focus]);
-                desk.mount_home(home.as_deref());
-                if let Some(record) = layout {
-                    let _ = desk.restore_layout(&record);
-                }
-                let _ = writeln!(Serial, "NOTES_OK disk");
-                Some(disk)
-            }
-            Err(_) => {
-                let _ = writeln!(Serial, "NOTES_OK ram");
-                None
-            }
-        };
-    #[cfg(feature = "native-reader")]
-    let mut net = {
-        if notebook.is_some()
-            || adapter.mac != CLIENT
-            || arch::x86_64::display::resolver().is_some()
-        {
-            fail("invalid lab profile")
-        }
-        desk.enable_reader(desktop::LAB);
-        native_reader::Reader::new(adapter)
-    };
-    #[cfg(feature = "internet")]
-    let mut net = {
+    {
         if adapter.mac != CLIENT || arch::x86_64::display::resolver().is_some() {
             fail("internet profile mismatch")
         }
-        desk.enable_reader(desktop::NATIVE);
-        internet::Reader::new(adapter)
-    };
-    #[cfg(not(feature = "internet"))]
-    let mut channel = None;
-    #[cfg(not(feature = "internet"))]
-    if let Some(resolver) = arch::x86_64::display::resolver() {
-        if notebook.is_some() {
-            fail("reader requires temporary guest")
-        }
-        channel =
-            Some(arch::x86_64::reader::Channel::open().unwrap_or_else(|| fail("reader channel")));
-        desk.enable_reader(resolver)
-    } else if notebook.is_none() && !cfg!(feature = "native-reader") {
-        if let Some((ch, resolver)) = arch::x86_64::reader::Channel::virtualbox() {
-            channel = Some(ch);
-            desk.enable_reader(resolver);
-        }
-    }
-    #[cfg(feature = "internet")]
-    let mut video = arch::x86_64::isolation::video::Video::default();
-    let mut keyboard = Keyboard::default();
-    let mut mouse = Mouse::default();
-    let mut pos = desk.pointer();
-    desk.redraw(stats());
-    screen.present(desk.pixels(), None, pos);
-    if Serial.write_str("DESKTOP_OK\nAETHER_READY\n").is_err() {
-        fail("serial timeout")
-    }
-    loop {
-        if devices::lost() != 0 {
-            keyboard = Keyboard::default();
-            mouse = Mouse::default();
-            desk.cancel_input();
-        }
-        for _ in 0..256 {
-            let Some((aux, b)) = devices::pop() else {
-                break;
-            };
-            if aux {
-                if let Some(event) = mouse.byte(b) {
-                    desk.motion(event)
-                }
-            } else if let Some(key) = keyboard.byte(b) {
-                use arch::x86_64::isolation;
-                desk.key_with_worker(key, |job| match job {
-                    desktop::Job::Address(s) => {
-                        isolation::route(&mut memory, offset, selectors, s).map(|id| id as u64)
-                    }
-                    desktop::Job::Text(s) => {
-                        isolation::text_tools(&mut memory, offset, selectors, s)
-                    }
-                })
-            }
-            #[cfg(not(feature = "internet"))]
-            if let Some(disk) = notebook.as_mut() {
-                desk.save_pending(|id, text| match disk.save(id, text) {
-                    Ok(()) => true,
-                    Err(reason) => {
-                        // Fixed driver errors only. Never log file contents or names.
-                        let _ = writeln!(Serial, "SAVE_FAILED {reason}");
-                        false
-                    }
-                });
-            }
-        }
-        #[cfg(feature = "internet")]
-        video.cancel_stale(&desk, &mut memory);
-        #[cfg(feature = "internet")]
-        net.poll(
-            &mut desk,
-            &mut internet::Broker {
+        let _ = writeln!(Serial, "NOTES_OK ram");
+        arch::x86_64::isolation::ui::run(
+            internet::Broker {
                 memory: &mut memory,
                 offset,
                 selectors,
             },
-        );
-        #[cfg(not(feature = "internet"))]
-        if let Some(reader) = channel.as_mut() {
-            reader.poll(&mut desk, |data| {
-                arch::x86_64::isolation::document(&mut memory, offset, selectors, data, false)
-            })
-        }
+            internet::Reader::new(adapter),
+            &mut screen,
+            (m.width, m.height),
+            rtc,
+        )
+    }
+    #[cfg(not(feature = "internet"))]
+    {
+        use desktop::{
+            input::{Keyboard, Mouse},
+            Desktop, Stats,
+        };
+        let free = memory.free();
+        let usable = memory.usable;
+        let stats = || Stats {
+            usable,
+            free,
+            heap: memory::HEAP_BYTES,
+            used: memory::used(),
+            seconds: devices::ticks() / 100,
+        };
+        let mut desk = Desktop::new(m.width as i32, m.height as i32, stats());
+        desk.set_clock(rtc, 0);
+        let mut sync = 30;
+        let mut notebook =
+            match arch::x86_64::disk::NotesDisk::identify().and_then(notebook::Notebook::mount) {
+                Ok((disk, notes)) => {
+                    let [study, build, focus, layout, home] = notes;
+                    desk.load_notes([study, build, focus]);
+                    desk.mount_home(home.as_deref());
+                    if let Some(record) = layout {
+                        let _ = desk.restore_layout(&record);
+                    }
+                    let _ = writeln!(Serial, "NOTES_OK disk");
+                    Some(disk)
+                }
+                Err(_) => {
+                    let _ = writeln!(Serial, "NOTES_OK ram");
+                    None
+                }
+            };
         #[cfg(feature = "native-reader")]
-        net.poll(&mut desk, |data| {
-            arch::x86_64::isolation::document(&mut memory, offset, selectors, data, true)
-        });
-        #[cfg(feature = "internet")]
-        video.poll(&mut desk, &mut memory, offset, selectors);
-        let next = desk.pointer();
-        let current = stats();
-        if current.seconds >= sync {
-            if let Some(time) = arch::x86_64::rtc::read() {
-                desk.set_clock(Some(time), current.seconds)
+        let mut net = {
+            if notebook.is_some()
+                || adapter.mac != CLIENT
+                || arch::x86_64::display::resolver().is_some()
+            {
+                fail("invalid lab profile")
             }
-            sync = current.seconds + 30;
+            desk.enable_reader(desktop::LAB);
+            native_reader::Reader::new(adapter)
+        };
+        let mut channel = None;
+        #[cfg(not(feature = "internet"))]
+        if let Some(resolver) = arch::x86_64::display::resolver() {
+            if notebook.is_some() {
+                fail("reader requires temporary guest")
+            }
+            channel = Some(
+                arch::x86_64::reader::Channel::open().unwrap_or_else(|| fail("reader channel")),
+            );
+            desk.enable_reader(resolver)
+        } else if notebook.is_none() && !cfg!(feature = "native-reader") {
+            if let Some((ch, resolver)) = arch::x86_64::reader::Channel::virtualbox() {
+                channel = Some(ch);
+                desk.enable_reader(resolver);
+            }
         }
-        match desk.redraw(current) {
-            desktop::Damage::Full => screen.present(desk.pixels(), None, next),
-            desktop::Damage::Region(r) => {
-                desk.scanout(r, |band| {
-                    screen.update_area(
-                        desk.pixels(),
-                        band.x as usize,
-                        band.y as usize,
-                        band.w as usize,
-                        band.h as usize,
-                    );
-                });
-                screen.update_clock(desk.pixels());
-                screen.present(desk.pixels(), Some(pos), next);
-            }
-            desktop::Damage::Clock => {
-                screen.update_clock(desk.pixels());
-                screen.present(desk.pixels(), Some(pos), next);
-            }
-            desktop::Damage::None if pos != next => screen.present(desk.pixels(), Some(pos), next),
-            _ => (),
+        let mut keyboard = Keyboard::default();
+        let mut mouse = Mouse::default();
+        let mut pos = desk.pointer();
+        desk.redraw(stats());
+        screen.present(desk.pixels(), None, pos);
+        if Serial.write_str("DESKTOP_OK\nAETHER_READY\n").is_err() {
+            fail("serial timeout")
         }
-        pos = next;
-        devices::sleep();
+        loop {
+            if devices::lost() != 0 {
+                keyboard = Keyboard::default();
+                mouse = Mouse::default();
+                desk.cancel_input();
+            }
+            for _ in 0..256 {
+                let Some((aux, b)) = devices::pop() else {
+                    break;
+                };
+                if aux {
+                    if let Some(event) = mouse.byte(b) {
+                        desk.motion(event)
+                    }
+                } else if let Some(key) = keyboard.byte(b) {
+                    use arch::x86_64::isolation;
+                    desk.key_with_worker(key, |job| match job {
+                        desktop::Job::Address(s) => {
+                            isolation::route(&mut memory, offset, selectors, s).map(|id| id as u64)
+                        }
+                        desktop::Job::Text(s) => {
+                            isolation::text_tools(&mut memory, offset, selectors, s)
+                        }
+                    })
+                }
+                if let Some(disk) = notebook.as_mut() {
+                    desk.save_pending(|id, text| match disk.save(id, text) {
+                        Ok(()) => true,
+                        Err(reason) => {
+                            // Fixed driver errors only. Never log file contents or names.
+                            let _ = writeln!(Serial, "SAVE_FAILED {reason}");
+                            false
+                        }
+                    });
+                }
+            }
+            if let Some(reader) = channel.as_mut() {
+                reader.poll(&mut desk, |data| {
+                    arch::x86_64::isolation::document(&mut memory, offset, selectors, data, false)
+                })
+            }
+            #[cfg(feature = "native-reader")]
+            net.poll(&mut desk, |data| {
+                arch::x86_64::isolation::document(&mut memory, offset, selectors, data, true)
+            });
+            let next = desk.pointer();
+            let current = stats();
+            if current.seconds >= sync {
+                if let Some(time) = arch::x86_64::rtc::read() {
+                    desk.set_clock(Some(time), current.seconds)
+                }
+                sync = current.seconds + 30;
+            }
+            match desk.redraw(current) {
+                desktop::Damage::Full => screen.present(desk.pixels(), None, next),
+                desktop::Damage::Region(r) => {
+                    desk.scanout(r, |band| {
+                        screen.update_area(
+                            desk.pixels(),
+                            band.x as usize,
+                            band.y as usize,
+                            band.w as usize,
+                            band.h as usize,
+                        );
+                    });
+                    screen.update_clock(desk.pixels());
+                    screen.present(desk.pixels(), Some(pos), next);
+                }
+                desktop::Damage::Clock => {
+                    screen.update_clock(desk.pixels());
+                    screen.present(desk.pixels(), Some(pos), next);
+                }
+                desktop::Damage::None if pos != next => {
+                    screen.present(desk.pixels(), Some(pos), next)
+                }
+                _ => (),
+            }
+            pos = next;
+            devices::sleep();
+        }
     }
 }

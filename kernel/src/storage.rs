@@ -1,4 +1,4 @@
-//! Read-only boot probe. QEMU slot 5 or VirtualBox slot 13, 512-byte sectors.
+//! Read-only boot probe except in the dedicated journal lab. QEMU slot 5 or VirtualBox slot 13, 512-byte sectors.
 //! All command and data pages remain reserved even on a timeout.
 use super::{memory::Memory, Serial};
 use bootloader_api::info::MemoryRegionKind;
@@ -7,6 +7,27 @@ use core::sync::atomic::{fence, Ordering};
 use x86_64::instructions::port::Port;
 type Result<T> = core::result::Result<T, &'static str>;
 use super::dma::{Arena, Region};
+#[cfg(all(
+    feature = "journal-lab",
+    any(feature = "internet", feature = "network-lab", feature = "audio-lab")
+))]
+compile_error!("journal lab requires its own offline image");
+#[cfg(feature = "journal-lab")]
+mod journal;
+
+#[derive(Clone, Copy)]
+enum Op {
+    Read,
+    #[cfg(feature = "journal-lab")]
+    Write,
+    #[cfg(feature = "journal-lab")]
+    Flush,
+}
+const LAB_SECTORS: u32 = if cfg!(feature = "journal-lab") {
+    8320
+} else {
+    4224
+};
 const DATA: usize = 4 * 4096;
 fn pci(reg: u32) -> u32 {
     let slot = if cfg!(feature = "internet") { 13 } else { 5 };
@@ -100,28 +121,34 @@ fn ahci(r: &Region, a: &Arena) -> Result<()> {
     r.put(0x130, u32::MAX);
     r.put(0x110, u32::MAX);
     let d = &a.buf;
-    d.put(0, 5 | (1 << 16));
     d.put(8, a.phys + 2048);
-    // READ DMA EXT, one sector, one PRDT entry.
-    d.put(2048, 0x00258027);
-
-    d.put(2060, 1);
     d.put(2176, a.phys + DATA as u32);
     d.put(2188, 511);
     r.put(0x118, r.get(0x118) | 16);
     r.wait(0x120, 0x88, 0)?;
     r.put(0x118, r.get(0x118) | 1);
-    verify(a, |lba| {
+    access(a, |op, lba| {
+        // DMA EXT uses one PRDT entry. FLUSH CACHE EXT has no payload.
+        let (command, write, transfer) = match op {
+            Op::Read => (0x25, 0, 1),
+            #[cfg(feature = "journal-lab")]
+            Op::Write => (0x35, 1, 1),
+            #[cfg(feature = "journal-lab")]
+            Op::Flush => (0xea, 0, 0),
+        };
+        d.put(0, 5 | (write << 6) | (transfer << 16));
+        d.put(2048, (command << 16) | 0x8027);
+        d.put(2060, transfer);
         r.wait(0x120, 0x88, 0)?;
         d.put(4, 0);
-        d.put(2052, 0x40000000 | lba);
+        d.put(2052, if transfer == 0 { 0 } else { 0x40000000 | lba });
         r.put(0x110, u32::MAX);
         fence(Ordering::Release);
         r.put(0x138, 1);
         r.wait(0x138, 1, 0)?;
         fence(Ordering::Acquire);
-        if r.get(0x110) & 0x7d000000 != 0 || r.get(0x120) & 1 != 0 || d.get(4) != 512 {
-            return Err("AHCI read");
+        if r.get(0x110) & 0x7d000000 != 0 || r.get(0x120) & 1 != 0 || d.get(4) != 512 * transfer {
+            return Err("AHCI command");
         }
         Ok(())
     })
@@ -172,7 +199,7 @@ fn nvme(r: &Region, a: &Arena) -> Result<()> {
     let format = d.get(DATA + 24);
     let active = (format >> 16) & 255;
     let index = (active & 15) | ((active >> 1) & 48);
-    if d.get(DATA) != 4224
+    if d.get(DATA) != LAB_SECTORS
         || d.get(DATA + 4) != 0
         || active & 0x90 != 0
         || index > ((format >> 8) & 255)
@@ -183,19 +210,38 @@ fn nvme(r: &Region, a: &Arena) -> Result<()> {
     submit(0, 1, 5, 0, a.phys + 12288, 0x70001, 1)?;
     submit(0, 2, 1, 0, a.phys + 8192, 0x70001, 0x10001)?;
     let mut slot = 0;
-    verify(a, |lba| {
-        submit(1, slot, 2, 1, data, lba, 0)?;
+    access(a, |op, lba| {
+        let (cmd, ptr) = match op {
+            Op::Read => (2, data),
+            #[cfg(feature = "journal-lab")]
+            Op::Write => (1, data),
+            #[cfg(feature = "journal-lab")]
+            Op::Flush => (0, 0),
+        };
+        submit(1, slot, cmd, 1, ptr, lba, 0)?;
         slot += 1;
         Ok(())
     })
 }
+fn access(a: &Arena, mut command: impl FnMut(Op, u32) -> Result<()>) -> Result<()> {
+    verify(a, |lba| command(Op::Read, lba))?;
+    #[cfg(feature = "journal-lab")]
+    journal::run(a, command)?;
+    Ok(())
+}
 // Geometry is fixed by the build profile. Filesystem offsets are constrained
 // to the validated ESP and the DMA buffer never comes from disk metadata.
+#[cfg(feature = "journal-lab")]
+use journal::valid_tail;
+#[cfg(not(feature = "journal-lab"))]
+fn valid_tail(t: &[u8]) -> bool {
+    t.iter().all(|&x| x == 0)
+}
 fn verify(a: &Arena, mut submit: impl FnMut(u32) -> Result<()>) -> Result<()> {
     let (last, esp, count) = if cfg!(feature = "internet") {
         (131071u32, 2048u32, 8192u32)
     } else {
-        (4223, 34, 4096)
+        (LAB_SECTORS - 1, 34, 4096)
     };
     let mut read = |lba: u32| -> Result<[u8; 512]> {
         if lba > last {
@@ -255,7 +301,7 @@ fn verify(a: &Arena, mut submit: impl FnMut(u32) -> Result<()>) -> Result<()> {
         ]
         || table[32..40] != (esp as u64).to_le_bytes()
         || table[40..48] != ((esp + count - 1) as u64).to_le_bytes()
-        || table[128..].iter().any(|&x| x != 0)
+        || !valid_tail(&table[128..])
     {
         return Err("EFI partition");
     }

@@ -207,6 +207,8 @@ pub(super) struct Space {
     pub input: u64,
     #[cfg(feature = "internet")]
     pub output: Option<PhysFrame>,
+    #[cfg(feature = "internet")]
+    pub surface: alloc::vec::Vec<PhysFrame>,
     pages: alloc::vec::Vec<aether_memory::PhysicalFrame>,
 }
 
@@ -218,6 +220,14 @@ impl Memory {
         }
         for frame in space.pages {
             wipe(offset, frame);
+            #[cfg(feature = "cancel-lab")]
+            {
+                let p = (VirtAddr::new(offset) + frame.address()).as_ptr::<u64>();
+                // SAFETY: same exclusive frame as wipe(), before release.
+                if (0..512).any(|i| unsafe { p.add(i).read_volatile() } != 0) {
+                    return Err("frame residue");
+                }
+            }
             self.pool
                 .0
                 .release(frame)
@@ -234,7 +244,7 @@ impl Memory {
         input: &[u8],
     ) -> Result<Space, &'static str> {
         let parser = cfg!(feature = "internet") && slot == 16;
-        let large_worker = cfg!(feature = "internet") && matches!(slot, 17..=19);
+        let large_worker = cfg!(feature = "internet") && matches!(slot, 17..=19 | 21);
         let (program, init, size) = if large_worker {
             aether_memory::elf::tls_segments(image).ok_or("invalid service ELF")?
         } else {
@@ -327,6 +337,18 @@ impl Memory {
         } {
             map(stack - i * PAGE, rw, &[], 0)?;
         }
+        #[cfg(feature = "internet")]
+        let mut surface = alloc::vec::Vec::new();
+        #[cfg(feature = "internet")]
+        if slot == 21 {
+            use aether_memory::ui;
+            for i in 0..ui::HEAP_BYTES as u64 / PAGE {
+                map(ui::HEAP + i * PAGE, rw, &[], 0)?;
+            }
+            for i in 0..ui::SURFACE_BYTES as u64 / PAGE {
+                surface.push(map(ui::SURFACE + i * PAGE, rw, &[], 0)?);
+            }
+        }
         // Keep the guard page above the stack. A parser can return bytes
         // only through this one separate, kernel-owned, non-executable page.
         #[cfg(feature = "internet")]
@@ -380,6 +402,8 @@ impl Memory {
             input: input_base,
             #[cfg(feature = "internet")]
             output,
+            #[cfg(feature = "internet")]
+            surface,
             root,
             ip,
             stack,

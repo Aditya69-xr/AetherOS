@@ -7,6 +7,8 @@ mod service;
 #[cfg(feature = "internet")]
 pub mod tls;
 #[cfg(feature = "internet")]
+pub mod ui;
+#[cfg(feature = "internet")]
 pub mod video;
 use super::memory::{Memory, Space, KERNEL_TEST};
 use core::sync::atomic::{AtomicU64, Ordering};
@@ -161,6 +163,7 @@ impl Task {
                     ctx.ax = self.pid;
                     None
                 } // getpid
+                16..=19 if self.pid == 22 => Some(Exit::Service),
                 15 if self.pid == 20 => Some(Exit::Service),
                 12..=14 if self.pid == 19 => Some(Exit::Service),
                 9..=11 if self.pid == 18 => Some(Exit::Service),
@@ -168,9 +171,14 @@ impl Task {
                 _ => Some(Exit::Denied),
             },
             2 => {
+                super::devices::user_tick();
                 self.slices += 1;
-                (self.slices >= if matches!(self.pid, 18..=20) { 50 } else { 3 })
-                    .then_some(Exit::Budget)
+                let limit = match self.pid {
+                    22 => 200,
+                    18..=20 => 50,
+                    _ => 3,
+                };
+                (self.slices >= limit).then_some(Exit::Budget)
             }
             512 | 513 | 518 | 519 | 523 | 524 | 525 | 528 | 529 | 531 => {
                 Some(Exit::Trap(event - 512))

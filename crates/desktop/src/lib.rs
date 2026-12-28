@@ -165,7 +165,7 @@ pub struct Desktop {
     buttons: u8,
     drag: Option<Drag>,
     resolver: Option<&'static str>,
-    net_state: &'static str,
+    net_state: String,
     rtc: Option<u64>,
     sync_at: u64,
     date_open: bool,
@@ -215,7 +215,7 @@ impl Desktop {
             buttons: 0,
             drag: None,
             resolver: None,
-            net_state: "Idle",
+            net_state: "Idle".into(),
             sync_at: 0,
             rtc: Some(20000101 * 100000),
             date_open: false,
@@ -465,12 +465,26 @@ impl Desktop {
             self.browse()
         }
     }
-    pub fn network_status(&mut self, status: &'static str) {
+    pub fn network_status(&mut self, status: &str) {
         // Only fixed diagnostic labels. No addresses, input or page contents.
-        self.net_state = status;
+        if self.net_state != status {
+            self.net_state.clear();
+            self.net_state.push_str(status);
+        }
     }
     pub fn google_doh(&self) -> bool {
         self.resolver == Some(reader::GOOGLE)
+    }
+    pub fn pending_ids(&self) -> [u32; 4] {
+        let mut ids = [0; 4];
+        for (dest, tab) in ids.iter_mut().zip(self.browser.iter().chain(&self.tabs)) {
+            *dest = tab
+                .remote
+                .as_ref()
+                .and_then(|p| p.serial)
+                .unwrap_or_default()
+        }
+        ids
     }
     pub fn awaiting(&self, id: u32) -> bool {
         id != 0
@@ -545,6 +559,11 @@ impl Desktop {
         self.cleared = true;
         self.dirty = true;
     }
+    /// The native desktop exits on confirmation so the supervisor can
+    /// discard the entire address space. Offline sessions reset in place.
+    pub fn confirms_private_reset(&self, k: Key) -> bool {
+        self.privacy && self.reset_armed && k == Key::Enter && !self.spaces[0].note.persistent
+    }
     pub fn key(&mut self, k: Key) {
         self.key_with_router(k, gxsink::local)
     }
@@ -574,9 +593,9 @@ impl Desktop {
                 self.dirty = true;
                 return;
             }
-            if self.reset_armed && k == Enter && !self.spaces[0].note.persistent {
+            if self.confirms_private_reset(k) {
                 self.clear_sessions();
-                self.net_state = "Idle";
+                self.net_state = "Idle".into();
                 self.scratch = Default::default();
                 self.spaces = core::array::from_fn(|i| Workspace::new(self.w, self.h, i));
                 self.space = usize::from(self.w >= 1080);

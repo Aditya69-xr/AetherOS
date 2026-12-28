@@ -26,7 +26,7 @@ impl Video {
         }
     }
 
-    pub fn cancel_stale(&mut self, desk: &desktop::Desktop, memory: &mut Memory) {
+    pub fn cancel_stale(&mut self, desk: &super::ui::Portal, memory: &mut Memory) {
         if self.active.is_some() && desk.video_session().map(|s| s.0) != Some(self.id) {
             self.release(memory);
         }
@@ -34,7 +34,7 @@ impl Video {
 
     pub fn poll(
         &mut self,
-        desk: &mut desktop::Desktop,
+        desk: &mut super::ui::Portal,
         memory: &mut Memory,
         offset: u64,
         selectors: (u16, u16),

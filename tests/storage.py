@@ -98,9 +98,19 @@ for mode,devices in [
         if (raw[:4]!=b"RIFF" or raw[8:16]!=b"WAVEfmt " or raw[36:40]!=b"data"
                 or struct.unpack_from("<IHHIIHH",raw,16)!=(16,1,2,48000,192000,4,16)):
             raise RuntimeError("Unexpected PCM format")
-        samples=list(struct.iter_unpack("<hh",raw[44:]))
-        active=[(l,r) for l,r in samples if abs(l)>100]
-        if len(active)!=3072 or any(l*r>=0 or (l>0)!=(i%48<24) for i,(l,r) in enumerate(active)):
-            raise RuntimeError(("Stereo DMA mismatch",len(samples),len(active),active[:4]))
-        print("PASS",mode,"48 kHz stereo output",len(active),"active frames")
+        # Trim only leading and trailing silence from the host sink.
+        # Interior dropped, duplicated or reordered blocks must fail.
+        pcm=memoryview(raw)[44:]
+        first=next((i for i,(l,r) in enumerate(struct.iter_unpack("<hh",pcm)) if l or r),None)
+        if first is None:
+            raise RuntimeError("No active PCM")
+        for index,(l,r) in enumerate(struct.iter_unpack("<hh",pcm[first*4:])):
+            seq=index//960
+            level=(2048+seq) if seq<400 else 0
+            expected=level if index%48<24 else -level
+            if (l,r)!=(expected,-expected):
+                raise RuntimeError(("Stereo DMA mismatch",index,l,r,expected))
+        if len(pcm)//4-first<400*960:
+            raise RuntimeError(("Short PCM",len(pcm)//4-first))
+        print("PASS",mode,"48 kHz stereo output, 400 ordered buffers, 384000 active frames")
     print("PASS",mode,"firmware, guest read and desktop",hashlib.sha256(image).hexdigest(),flush=True)

@@ -2,7 +2,7 @@ use super::*;
 use x86_64::instructions::interrupts::without_interrupts;
 pub struct Process {
     pub(super) task: Task,
-    offset: u64,
+    pub(super) offset: u64,
     pub(super) remaining: u16,
     free: usize,
 }

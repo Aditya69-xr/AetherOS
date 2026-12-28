@@ -41,7 +41,7 @@ try {
                 Start-Sleep -Milliseconds 400
                 $events=if(Test-Path $serial){Get-Content $serial -Raw}
             } until ($events -match 'AETHER_READY|AETHER_FAIL' -or (Get-Date) -gt $deadline)
-            if(!$events -or $events -notmatch 'GPT_MIRRORS_OK' -or $events -notmatch 'STORAGE_READ_OK AHCI' -or $events -notmatch 'AETHER_READY'){
+            if(!$events -or $events -notmatch 'GPT_MIRRORS_OK' -or $events -notmatch 'STORAGE_READ_OK AHCI' -or $events -notmatch 'UI_RING3_OK' -or $events -notmatch 'AETHER_READY'){
                 throw "Guest SATA check failed. See $serial"
             }
             $kernel="$root\target\internet\target\x86_64-unknown-none\release\kernel"

@@ -55,6 +55,7 @@ try:
     manage("startvm","--type","headless")
     started=True
     wait(b"AETHER_READY")
+    if b"UI_RING3_OK" not in log.read_bytes():raise RuntimeError("Missing user desktop")
     if google:
         control("keyboardputscancode","1d","20","a0","9d")
     control("screenshotpng",out/"start.png")
@@ -117,6 +118,51 @@ try:
                 control("keyboardputscancode","1c","9c")
             control("screenshotpng",out/"terminal.png")
         print("PASS two guest HTTPS requests",flush=True)
+        if cancel:
+            # A test-only F12 faults the user desktop during a live VP8 session.
+            control("keyboardputscancode","38","22","a2","b8")
+            control("keyboardputscancode","1d","32","b2","9d")
+            wait(b"VIDEO_STARTED")
+            control("keyboardputscancode","58","d8")
+            wait(b"UI_REAP_OK UI trap")
+            wait(b"AETHER_READY",2)
+            events=log.read_bytes()
+            if events.count(b"UI_RING3_OK")!=2 or b"VIDEO_REAP_OK" not in events:
+                raise RuntimeError("desktop recovery failure")
+            control("keyboardputscancode","1d","26","a6","9d")
+            control("keyboardputstring","recovered")
+            control("screenshotpng",out/"recovered.png")
+            print("PASS user desktop trap, video revocation, memory recovery and restart",flush=True)
+            control("keyboardputscancode","57","d7")
+            wait(b"UI_REAP_OK UI permission")
+            wait(b"AETHER_READY",3)
+            print("PASS denied ungranted navigation and recovered",flush=True)
+        elif b"UI_REAP_OK" in log.read_bytes():
+            raise RuntimeError("unexpected desktop restart")
+        if uefi:
+            # The privacy panel must require confirmation. Two consecutive
+            # resets after two faults also exercise the independent crash cap.
+            initial=3 if cancel else 1
+            def arm():
+                control("keyboardputscancode","38","19","99","b8")
+                control("keyboardputscancode","1d","2a","2d","ad","aa","9d")
+            arm()
+            control("keyboardputscancode","01","81")
+            if b"UI_RESET_OK" in log.read_bytes():
+                raise RuntimeError("reset without confirmation")
+            for n in (1,2):
+                arm()
+                if n==1:
+                    control("screenshotpng",out/"privacy.png")
+                control("keyboardputscancode","1c","9c")
+                wait(b"UI_RESET_OK",n)
+                wait(b"AETHER_READY",initial+n)
+            events=log.read_bytes()
+            if (events.count(b"UI_RING3_OK")!=initial+2 or events.count(b"UI_REAP_OK")!=initial-1
+                    or events.count(b"NATIVE_HTTPS_OK")!=2):
+                raise RuntimeError("unexpected restart or navigation")
+            control("screenshotpng",out/"reset.png")
+            print("PASS cancelled reset and two confirmed fresh desktops",flush=True)
 finally:
     if started and 'VMState="running"' in manage("showvminfo","--machinereadable"):
         manage("controlvm","poweroff")
