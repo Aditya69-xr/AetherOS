@@ -5,6 +5,7 @@ pub mod document;
 pub mod elf;
 pub mod fat12;
 pub mod service;
+pub mod text_tools;
 pub const PAGE: u64 = 4096;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

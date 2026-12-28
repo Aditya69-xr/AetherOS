@@ -247,7 +247,8 @@ impl Memory {
             (program, &[][..], 0)
         };
         if (large_worker && !(10..=4096).contains(&input.len()))
-            || (!large_worker && !parser && (slot >= 16 || input.len() > 5820))
+            || (slot == 20 && input.len() > aether_memory::text_tools::LIMIT)
+            || (!large_worker && !parser && slot != 20 && (slot >= 16 || input.len() > 5820))
             || (parser && !(1..=32769).contains(&input.len()))
         {
             return Err("task limit");

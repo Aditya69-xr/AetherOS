@@ -30,6 +30,13 @@ pub struct Stats {
     pub seconds: u64,
 }
 
+/// Only one job can be requested by a keystroke. The guest provides a
+/// separate address space for each job, while host tests run pure functions.
+pub enum Job<'a> {
+    Address(&'a str),
+    Text(&'a str),
+}
+
 const SPACES: [&str; 3] = ["Study", "Build", "Focus"];
 const APPS: [&str; 4] = ["Notes", "Terminal", "Files", "Settings"];
 const NOTES: usize = 0;
@@ -242,6 +249,7 @@ impl Desktop {
     pub fn load_notes(&mut self, notes: [Option<String>; 3]) {
         for (s, text) in self.spaces.iter_mut().zip(notes) {
             s.note.persistent = true;
+            zeroize::Zeroize::zeroize(&mut s.note.saved);
             s.note.saved = text;
             s.note.restore();
         }
@@ -254,6 +262,7 @@ impl Desktop {
     }
     pub fn save_pending(&mut self, mut save: impl FnMut(usize, &str) -> bool) {
         if let Some((files, record)) = self.staged.take() {
+            let record = zeroize::Zeroizing::new(record);
             let saved = save(4, &record);
             if saved {
                 self.home = Some(files);
@@ -277,6 +286,7 @@ impl Desktop {
             if core::mem::take(&mut s.note.pending) {
                 s.note.failed = !save(id, &s.note.text);
                 if !s.note.failed {
+                    zeroize::Zeroize::zeroize(&mut s.note.saved);
                     s.note.saved = Some(s.note.text.clone())
                 }
                 self.dirty = true;
@@ -530,7 +540,7 @@ impl Desktop {
         for ws in &mut self.spaces {
             ws.terminal = Terminal::new(false)
         }
-        self.clipboard.clear();
+        zeroize::Zeroize::zeroize(&mut self.clipboard);
         self.clipboard.shrink_to_fit();
         self.cleared = true;
         self.dirty = true;
@@ -539,6 +549,12 @@ impl Desktop {
         self.key_with_router(k, gxsink::local)
     }
     pub fn key_with_router(&mut self, k: Key, route: impl FnOnce(&str) -> Option<usize>) {
+        self.key_with_worker(k, |job| match job {
+            Job::Address(s) => route(s).map(|id| id as u64),
+            Job::Text(s) => Some(aether_memory::text_tools::scan(s.as_bytes())),
+        });
+    }
+    pub fn key_with_worker(&mut self, k: Key, worker: impl FnOnce(Job<'_>) -> Option<u64>) {
         use Key::*;
         if self.date_open {
             self.date_open = false;
@@ -616,7 +632,9 @@ impl Desktop {
                 return;
             }
             let damage = browser.damage(self.w, self.h, k);
-            if !browser.key_with_router(k, route) {
+            if !browser.key_with_router(k, |url| {
+                worker(Job::Address(url)).and_then(|n| usize::try_from(n).ok())
+            }) {
                 self.close_browser()
             }
             self.refresh(damage);
@@ -755,7 +773,7 @@ impl Desktop {
                 if matches!(k, Close | Alt(b'w')) {
                     if a == TERM {
                         s.terminal = Terminal::new(false);
-                        self.clipboard.clear();
+                        zeroize::Zeroize::zeroize(&mut self.clipboard);
                         self.clipboard.shrink_to_fit()
                     }
                     s.order.retain(|&v| v != a);
@@ -773,7 +791,7 @@ impl Desktop {
                     NOTES => s.note.key(k, s.win[a].r.w - 52, &mut self.clipboard),
                     TERM => {
                         if k == Enter {
-                            self.command()
+                            self.command(|text| worker(Job::Text(text)))
                         } else {
                             s.terminal.change(k, &mut self.clipboard)
                         }
@@ -1001,7 +1019,7 @@ impl Desktop {
             if dx >= r.w - 42 {
                 if a == TERM {
                     s.terminal = Terminal::new(false);
-                    self.clipboard.clear();
+                    zeroize::Zeroize::zeroize(&mut self.clipboard);
                     self.clipboard.shrink_to_fit()
                 }
                 s.order.retain(|&v| v != a)

@@ -4,6 +4,9 @@ import sys
 uefi="--uefi" in sys.argv
 expired="--expired" in sys.argv
 google="--google" in sys.argv
+cancel="--cancel" in sys.argv
+if cancel and (not uefi or google or expired):
+    raise ValueError("Use --uefi --cancel with the dedicated lab image")
 import hashlib
 import subprocess
 import time
@@ -12,14 +15,15 @@ from pathlib import Path
 
 root=Path(__file__).resolve().parents[1]
 exe=Path(os.environ["ProgramFiles"])/"Oracle/VirtualBox/VBoxManage.exe"
-img=root/"target/internet/target/aether"/("aether-uefi.img" if uefi else "aether.img")
-name="Gxsink Native - "+hashlib.sha256(img.read_bytes()).hexdigest()[:10].upper()
-out=root/"target/internet"/uuid.uuid4().hex
+profile=root/"target"/("cancel-lab" if cancel else "internet")
+img=profile/"target/aether"/("aether-uefi.img" if uefi else "aether.img")
+name=("Gxsink Cancel Lab - " if cancel else "Gxsink Native - ")+hashlib.sha256(img.read_bytes()).hexdigest()[:10].upper()
+out=profile/uuid.uuid4().hex
 out.mkdir()
 print(out,flush=True)
 log=out/"status.log"
 trace=out/"traffic.pcap"
-subprocess.run(["powershell.exe","-NoProfile","-File",root/"scripts/virtualbox.ps1","-Internet","-PrepareOnly",*(["-Uefi"] if uefi else [])],check=True,env={k:v for k,v in os.environ.items() if k.upper()!="PSMODULEPATH"})
+subprocess.run(["powershell.exe","-NoProfile","-File",root/"scripts/virtualbox.ps1","-Internet","-PrepareOnly",*(["-Uefi"] if uefi else []),*(["-CancelLab"] if cancel else [])],check=True,env={k:v for k,v in os.environ.items() if k.upper()!="PSMODULEPATH"})
 vm=str(uuid.UUID((root/"virtual-machines"/name/"machine.id").read_text().strip()))
 def manage(cmd,*args):
     return subprocess.run([exe,cmd,vm,*args],text=True,stdout=subprocess.PIPE,check=True,timeout=90).stdout
@@ -54,7 +58,7 @@ try:
     if google:
         control("keyboardputscancode","1d","20","a0","9d")
     control("screenshotpng",out/"start.png")
-    if uefi and not expired:
+    if uefi and not expired and not cancel:
         control("keyboardputscancode","1d","32","b2","9d")
         wait(b"VIDEO_DONE")
         if b"VIDEO_REAP_OK" not in log.read_bytes(): raise RuntimeError("decoder leak")
@@ -66,10 +70,29 @@ try:
     control("keyboardputstring","127.0.0.1")
     control("keyboardputscancode","1c","9c")
     if trace.stat().st_size>44: raise RuntimeError("traffic before navigation")
+    if cancel:
+        # Stop after ClientHello on a real DoH connection. Exercise tab close,
+        # Esc and the privacy switch. A subsequent normal load must succeed.
+        for i,keys in enumerate(["1d 11 91 9d","01 81","38 19 99 b8"],1):
+            control("keyboardputscancode","1d","26","a6","9d")
+            control("keyboardputstring","example.org")
+            control("keyboardputscancode","1c","9c")
+            wait(b"LAB_HANDSHAKE_HELD",i)
+            control("keyboardputscancode",*keys.split())
+            wait(b"LAB_REQUEST_CANCELLED",i)
+            data=log.read_bytes()
+            if (data.count(b"TLS_REAP_OK")!=i or data.count(b"TCP_REAP_OK")!=i
+                    or b"DOH_OK" in data or b"NATIVE_HTTPS_OK" in data):
+                raise RuntimeError("cancelled request completed or leaked a worker")
+            if i==3:
+                control("keyboardputscancode","01","81")
+            if i!=2:
+                control("keyboardputscancode","38","22","a2","b8")
+        print("PASS tab close, Escape and privacy during resolver handshake",flush=True)
     for index,(address,shot) in enumerate([("example.com","example"),("yt jNQXAC9IVRw","youtube")]):
         control("keyboardputscancode","1d","26","a6","9d")
         control("keyboardputstring",address)
-        if index==0 and trace.stat().st_size>44: raise RuntimeError("traffic while typing")
+        if index==0 and not cancel and trace.stat().st_size>44: raise RuntimeError("traffic while typing")
         if log.read_bytes().count(b"NATIVE_HTTPS_OK")!=index: raise RuntimeError("automatic navigation")
         control("keyboardputscancode","1c","9c")
         if expired:
@@ -88,6 +111,11 @@ try:
         control("keyboardputscancode","1c","9c")
         time.sleep(.5)
         control("screenshotpng",out/"network.png")
+        if cancel or uefi:
+            for command in ("echo alpha beta > /tmp/count","wc /tmp/count"):
+                control("keyboardputstring",command)
+                control("keyboardputscancode","1c","9c")
+            control("screenshotpng",out/"terminal.png")
         print("PASS two guest HTTPS requests",flush=True)
 finally:
     if started and 'VMState="running"' in manage("showvminfo","--machinereadable"):
@@ -99,9 +127,9 @@ finally:
 
 import runpy
 verify=runpy.run_path(str(root/"tests/native_capture.py"))["verify"]
-verify(trace.read_bytes(),expired,google)
+verify(trace.read_bytes(),expired,google,cancel)
 events=log.read_bytes().splitlines()
-expected=1 if expired else 4
+expected=1 if expired else 7 if cancel else 4
 if events.count(b"TLS_REAP_OK")!=expected or b"TLS_FRAME_DELTA" in events:
     raise RuntimeError("Incorrect TLS process lifetime or leaked frames")
 if events.count(b"TCP_REAP_OK")!=expected or b"TCP_FRAME_DELTA" in events:

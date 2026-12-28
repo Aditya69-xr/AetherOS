@@ -1,7 +1,16 @@
 //! Bounded flat directories for the /tmp and /home mounts.
 use alloc::{collections::BTreeMap, string::String, vec::Vec};
+use zeroize::Zeroize;
 #[derive(Default, Clone)]
 pub(super) struct Files(BTreeMap<String, String>);
+impl Drop for Files {
+    fn drop(&mut self) {
+        for (mut name, mut data) in core::mem::take(&mut self.0) {
+            name.zeroize();
+            data.zeroize();
+        }
+    }
+}
 type Result<T> = core::result::Result<T, &'static str>;
 fn name(n: &str) -> Result<&str> {
     if !(1..=48).contains(&n.len())
@@ -16,14 +25,17 @@ fn name(n: &str) -> Result<&str> {
 }
 impl Files {
     pub fn pack(&self) -> Result<String> {
-        let mut out = String::from("HOME1\n");
+        let mut out = zeroize::Zeroizing::new(String::with_capacity(8192));
+        out.push_str("HOME1\n");
         for (name, body) in &self.0 {
-            out.push_str(&alloc::format!("{name} {}\n{body}", body.len()));
-            if out.len() > 8192 {
+            let header = zeroize::Zeroizing::new(alloc::format!("{name} {}\n", body.len()));
+            if out.len() + header.len() + body.len() > 8192 {
                 return Err("Home is full (8 KiB including names).");
             }
+            out.push_str(&header);
+            out.push_str(body);
         }
-        Ok(out)
+        Ok(core::mem::take(&mut *out))
     }
     pub fn unpack(record: &str) -> Option<Self> {
         if record.len() > 8192 || !record.bytes().all(|b| b == 10 || (32..127).contains(&b)) {
@@ -89,7 +101,12 @@ impl Files {
             .strip_prefix("rm ")
             .or_else(|| line.strip_prefix("del "))
         {
-            self.0.remove(&relative(path)?).ok_or("File not found.")?;
+            let (mut key, mut body) = self
+                .0
+                .remove_entry(&relative(path)?)
+                .ok_or("File not found.")?;
+            key.zeroize();
+            body.zeroize();
             return Ok("Removed from /tmp.");
         }
         let (value, path, append) = if let Some(path) = line.strip_prefix("touch ") {
@@ -122,9 +139,15 @@ impl Files {
         }
         let dst = self.0.entry(n).or_default();
         if !append {
-            dst.clear()
+            dst.zeroize()
         }
         if newline != 0 {
+            if dst.capacity() < 4096 {
+                let mut fresh = String::with_capacity(4096);
+                fresh.push_str(dst);
+                dst.zeroize();
+                *dst = fresh;
+            }
             dst.push_str(value);
             dst.push('\n')
         }

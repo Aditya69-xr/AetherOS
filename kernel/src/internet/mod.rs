@@ -8,7 +8,7 @@ use core::fmt::Write;
 #[derive(Clone)]
 struct Site {
     url: zeroize::Zeroizing<String>,
-    host: String,
+    host: zeroize::Zeroizing<String>,
 }
 type Result<T> = core::result::Result<T, &'static str>;
 
@@ -34,7 +34,7 @@ impl Broker<'_> {
             return None;
         }
         Some(Site {
-            host: host.into(),
+            host: zeroize::Zeroizing::new(host.into()),
             url,
         })
     }
@@ -58,12 +58,16 @@ struct Exchange {
     deadline: u64,
     id: u32,
     last: usize,
+    #[cfg(feature = "cancel-lab")]
+    paused: bool,
 }
 pub struct Reader {
     dev: Nic,
     active: Option<Exchange>,
     ready: bool,
     google: bool,
+    #[cfg(feature = "cancel-lab")]
+    held: u8,
 }
 fn random() -> Result<u64> {
     let mut b = [0; 8];
@@ -81,6 +85,8 @@ impl Reader {
             active: None,
             ready,
             google: false,
+            #[cfg(feature = "cancel-lab")]
+            held: 0,
         }
     }
     fn connect(
@@ -119,13 +125,20 @@ impl Reader {
             tls,
             deadline: devices::ticks() + 1800,
             last: 0,
+            #[cfg(feature = "cancel-lab")]
+            paused: false,
         });
         Ok(())
     }
-    fn stop(&mut self, broker: &mut Broker<'_>) {
+    fn stop(&mut self, broker: &mut Broker<'_>, completed: bool) {
         if let Some(mut ex) = self.active.take() {
             ex.tls.close(broker);
-            let status = if ex.socket.close(&mut self.dev, broker.memory) {
+            let reaped = if completed {
+                ex.socket.close(&mut self.dev, broker.memory)
+            } else {
+                ex.socket.revoke(broker.memory)
+            };
+            let status = if reaped {
                 "TCP_REAP_OK\n"
             } else {
                 "TCP_FRAME_DELTA\n"
@@ -133,11 +146,21 @@ impl Reader {
             let _ = Serial.write_str(status);
         }
     }
-    fn step(&mut self, broker: &mut Broker<'_>) -> Result<Option<String>> {
+    fn step(&mut self, broker: &mut Broker<'_>) -> Result<Option<zeroize::Zeroizing<String>>> {
         let now = devices::ticks();
         let ex = self.active.as_mut().ok_or("EMPTY")?;
         if now >= ex.deadline {
             return Err("TIMEOUT");
+        }
+        // Only the cancellation lab simulates a delayed server after the
+        // ClientHello. Keep normal deadlines and cancellation checks active.
+        #[cfg(feature = "cancel-lab")]
+        if self.held < 3 && ex.lookup && ex.tls.waiting_for_peer() {
+            if !ex.paused {
+                ex.paused = true;
+                let _ = Serial.write_str("LAB_HANDSHAKE_HELD\n");
+            }
+            return Ok(None);
         }
         if ex.socket.poll(&mut self.dev, now)? {
             let end = ex.tls.poll(&mut ex.socket, &mut self.dev, broker)?;
@@ -147,7 +170,7 @@ impl Reader {
                     4
                 } else {
                     2 * u8::from(!ex.lookup)
-                } + u8::from(ex.site.host == "www.youtube.com");
+                } + u8::from(ex.site.host.as_str() == "www.youtube.com");
                 let mut frame = zeroize::Zeroizing::new(alloc::vec::Vec::with_capacity(
                     2 + ex.site.host.len() + ex.tls.response.len(),
                 ));
@@ -160,11 +183,11 @@ impl Reader {
                 if n > 0 {
                     if !ex.lookup {
                         let text = core::str::from_utf8(&out[..n]).map_err(|_| "UTF8")?;
-                        return Ok(Some(text.into()));
+                        return Ok(Some(zeroize::Zeroizing::new(text.into())));
                     }
                     let ip = crate::internet::http::public(&out[..n]).ok_or("ADDRESS")?;
                     let (site, id) = (ex.site.clone(), ex.id);
-                    self.stop(broker);
+                    self.stop(broker, true);
                     self.connect(broker, site, id, Some(ip))?;
                     let _ = Serial.write_str("DOH_OK\n");
                     return Ok(None);
@@ -180,7 +203,13 @@ impl Reader {
     pub fn poll(&mut self, desk: &mut desktop::Desktop, broker: &mut Broker<'_>) {
         let id = if let Some(ex) = &self.active {
             if !desk.awaiting(ex.id) {
-                self.stop(broker);
+                #[cfg(feature = "cancel-lab")]
+                if ex.paused {
+                    self.held += 1;
+                }
+                self.stop(broker, false);
+                #[cfg(feature = "cancel-lab")]
+                let _ = Serial.write_str("LAB_REQUEST_CANCELLED\n");
                 desk.network_status("Idle");
                 return;
             }
@@ -204,7 +233,9 @@ impl Reader {
             }
             id
         };
-        match self.step(broker) {
+        let outcome = self.step(broker);
+        let completed = matches!(outcome, Ok(Some(_)));
+        match outcome {
             Ok(None) => {
                 if self.active.as_ref().is_some_and(|e| !e.lookup) {
                     desk.network_status("Connecting via TLS");
@@ -222,6 +253,6 @@ impl Reader {
                 desk.receive_page(id, "")
             }
         }
-        self.stop(broker)
+        self.stop(broker, completed)
     }
 }

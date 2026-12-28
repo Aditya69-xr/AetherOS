@@ -88,7 +88,8 @@ impl Socket {
                 }
                 (13, 42..=1514) if matches!(cmd & 255, 1 | 2 | 4) => {
                     let frame = &page[..n];
-                    if !self.flow.permits(frame, true) {
+                    if !self.flow.permits(frame, true) || (cmd == 4 && !self.flow.reset_only(frame))
+                    {
                         return Err("TCP_POLICY");
                     }
                     dev.transmit(Instant::ZERO)
@@ -136,6 +137,10 @@ impl Socket {
             return Err("TCP_WRITE");
         }
         Ok(n)
+    }
+    // Revocation takes the worker away without another dispatch or a NIC handle.
+    pub fn revoke(self, memory: &mut Memory) -> bool {
+        self.worker.reap(memory)
     }
     pub fn close(mut self, dev: &mut Nic, memory: &mut Memory) -> bool {
         if self.valid {

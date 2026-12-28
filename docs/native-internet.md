@@ -41,6 +41,30 @@ This build uses webpki-roots 1.0.12, smoltcp 0.14.0, getrandom 0.4.4, httparse 1
 
 There is no production signed installer, rollback-resistant version store, encrypted persistent workspace or verified boot chain. Do not flash this image to a physical drive. Real device discovery, DMA isolation, physical storage, network adapter drivers and independent firmware review are still required. Full browsing will also need a maintained web engine, isolated UI and network services, site partitioning and media support. No user disk was modified to install Aether.
 
+## Terminal tools and process limits
+
+Press Alt + T. Try these commands in the guest.
+
+~~~text
+echo alpha beta > /tmp/demo
+wc /tmp/demo
+head /tmp/demo
+tail /tmp/demo
+forget
+~~~
+
+The shell selects the requested file or note. For wc, head and tail it copies up to 8192 bytes into a new ring 3 address space. Worker 21 has a read-only input mapping, RX program, private non-executable stack and no device, file or network operations. Its only result is a tagged integer containing line and word counts and two line boundaries. The desktop bounds-checks the result before slicing the original text. A rejected result displays an error. Counts remain informational. The rest of the shell, file operations and display remain privileged.
+
+## Privacy and connection cancellation
+
+On cancellation or failure the kernel retires the TCP worker without dispatching it again. Normal completion allows a payload-free TCP reset on the assigned flow. No cancellation can undo traffic already transmitted. The separate cancellation image holds the first three resolver handshakes after ClientHello, keeping deadlines active. Ctrl + W, Esc and Alt + P each cancel one connection. The capture test requires just the ClientHello as outbound payload for each cancelled flow. Two ordinary navigations must then succeed, with seven TCP and TLS worker pairs reclaimed. The release image omits the delay code.
+
+The desktop uses zeroize for owned browser address buffers, page strings and links on disposal, terminal command buffers, evicted history and scrollback, clipboard replacement, discarded editor snapshots and removed RAM file contents. Entering privacy mode closes Gxsink. Unsaved notes and terminal sessions survive the privacy curtain until their own clear actions. Checks cover logical state and release paths. They do not prove erasure of every transient copy, framebuffer, disk sector, host snapshot or VM log. The guest has no anonymity guarantee.
+
+## Additional TLS checks
+
+The guest requires a successful pre-network self-test of a local test authority, a good revocation list, rejection of a revoked leaf and rejection of a stale list. It also exercises a disposable rustls client whose SecureRandom provider returns an error. The test requires client setup to fail. The fixtures are public DER objects, regenerated only when requested with tests/generate_tls_fixtures.py. No fixture authority enters the live trust store. Live browsing has no updated public revocation feed. These checks cannot detect a dishonest CPU or hypervisor.
+
 ## Isolated local video
 
 Dusk Orbit is an eight-second local sample with 160 frames at 320 by 180. The release build contains the IVF file. The guest never loads network media or invokes a host player. Process 20 uses the integer target, private page tables and a bounded heap. Its only service call sends a fixed sequence of 1024-pixel chunks with one 256-pixel tail per frame. The kernel checks each size, masks pixels to RGB, swaps only complete frames and stops after frame 160. A timer preemption or completed frame hands control back to the desktop. The nominal rate is 20 fps. Slow VMs may run below this rate. Pausing keeps the process alive. Closing or finishing the clip reclaims its frames.
@@ -49,9 +73,9 @@ The VP8 decoder is pinned to 0.1.3. The build verifies the package digest and ad
 
 ## Validation on the preview
 
-* 74 Rust tests passed, including parser mutations, DNS aliases, numeric and private address rejection, HTTP framing, clock validation, tab cancellation and the net command. Formatting and Clippy passed. The cached source checker matched 111 archives and 6499 packaged files.
+* 79 Rust tests passed, including parser mutations, DNS aliases, numeric and private address rejection, HTTP framing, clock validation, tab cancellation and the net command. Formatting and Clippy passed. The cached source checker matched 111 archives and 6499 packaged files.
 * EFI64 with Cloudflare and BIOS with Google each loaded example.com and the YouTube metadata inside the guest. The capture test requires exactly four outbound TLS connections for each two-page run and one for the bad-clock run. It checks frame recovery after each connection. The tests checked outbound TLS client names and ports, the paired resolver and site flows, no additional connections, and no request while typing an address. A deliberately advanced guest clock caused certificate rejection after only the resolver flow. The test restored the clock and disconnected diagnostic logging. Packet tests cover the guest adapter during the test window only.
-* The guest read its kernel file over AHCI after firmware handoff. The test compares its byte count and CRC32 against the local build. The extracted SSD VDI converted back to the exact generated SATA disk hash. A fresh boot loaded example.org with disconnected COM1 and disabled COM2. The portable bundle has no Python or Windows launcher.
+* The guest read its EFI loader and kernel file over AHCI after firmware handoff. The test compares both byte counts and CRC32 values against the local build. The extracted SSD VDI converted back to the exact generated SATA disk hash. A fresh boot loaded example.org with disconnected COM1 and disabled COM2. The portable bundle has no Python or Windows launcher.
 * In the earlier baseline the ordinary offline guest passed an empty capture test, private restart, desktop input and two restarts. A separate QEMU run measured 18.3 ms median and 21.4 ms p95 over 20 keys including capture at 1600 by 900. These are offline QEMU results. They do not measure native web latency or video performance.
 
 * The read-only M12 preflight verifies both GPT copies, FAT12 allocation chains, the EFI executable format and equality with the local kernel build. It rejects nine in-memory corruptions. It is specific to this image layout and does not establish authenticity, Secure Boot support or SSD compatibility.
@@ -60,7 +84,7 @@ See the [roadmap](roadmap.md) for open work.
 
 ## M12 virtual SSD
 
-The disposable image builder copies the checked 4 MiB EFI filesystem to LBA 2048, adjusts the hidden-sector count, rewrites the protective MBR, moves the backup GPT to the final sector and checks both CRCs and the kernel bytes. The remaining space is unallocated. The image is a small VirtualBox firmware test fixture. Firmware reads the boot files before the kernel starts. The internet build recognizes the VirtualBox SATA profile on PCI slot 13 and the original IDE profile without an AHCI device. On SATA, Aether first reads 67 sectors through its own driver to check header and entry CRCs, matching GPT copies, a single fixed EFI partition and FAT12 boot metadata. It then compares the two FATs, scans the root directory and reads the complete kernel file through its cluster chain. These checks detect structural damage and cannot authenticate the image. The offline lab tests both AHCI and NVMe on QEMU slot 5. See [device tests](device-lab.md). There is no persistent filesystem on the boot disk. Do not write this image to physical media.
+The disposable image builder copies the checked 4 MiB EFI filesystem to LBA 2048, adjusts the hidden-sector count, rewrites the protective MBR, moves the backup GPT to the final sector and checks both CRCs and the kernel bytes. The remaining space is unallocated. The image is a small VirtualBox firmware test fixture. Firmware reads the boot files before the kernel starts. The internet build recognizes the VirtualBox SATA profile on PCI slot 13 and the original IDE profile without an AHCI device. On SATA, Aether first reads 67 sectors through its own driver to check header and entry CRCs, matching GPT copies, a single fixed EFI partition and FAT12 boot metadata. It then compares the two FATs, follows the EFI and BOOT directories and reads both BOOTX64.EFI and the kernel through their cluster chains. A single bitmap detects shared clusters and loops. These checks detect structural damage and cannot authenticate the image. The offline lab tests both AHCI and NVMe on QEMU slot 5. See [device tests](device-lab.md). There is no persistent filesystem on the boot disk. Do not write this image to physical media.
 
 ## Reproduce
 
@@ -76,6 +100,13 @@ python -I -B -S tests/internet.py --google
 python -I -B -S tests/internet.py --uefi --expired
 .\scripts\virtualbox.ps1 -Internet -Uefi -PrepareOnly -Portable -VirtualSSD *>target/portable.log
 .\tests\portable.ps1 -VirtualSSD
+~~~
+
+The optional cancellation test makes additional live requests. It uses its own build directory and dedicated VM. Run it after the standard tests.
+
+~~~powershell
+.\scripts\build-internet.ps1 -CancelLab
+python -I -B -S tests/internet.py --uefi --cancel
 ~~~
 
 The portable test reports paths to the paused clip and the HTTPS page for manual inspection. The native UEFI disk is target/internet/target/aether/aether-uefi.img and the BIOS disk is target/internet/target/aether/aether.img. Portable export creates a fresh machine and unregisters it without deleting its disk. Both the portable export and the source archive are unsigned development bundles.

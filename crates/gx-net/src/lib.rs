@@ -9,6 +9,14 @@ pub struct Flow {
     pub port: u16,
 }
 impl Flow {
+    /// Normal teardown may submit only a bare TCP reset on the assigned flow.
+    pub fn reset_only(&self, p: &[u8]) -> bool {
+        p.len() == 54
+            && self.permits(p, true)
+            && p[12..14] == [8, 0]
+            && p[46] == 0x50
+            && matches!(p[47], 0x04 | 0x14)
+    }
     pub fn permits(&self, p: &[u8], out: bool) -> bool {
         if !(42..=1514).contains(&p.len()) {
             return false;
@@ -87,6 +95,15 @@ mod tests {
         f[30..34].copy_from_slice(&flow.remote);
         f[34..36].copy_from_slice(&flow.port.to_be_bytes());
         f[36..38].copy_from_slice(&443u16.to_be_bytes());
+        assert!(!flow.reset_only(&f));
+        f[47] = 0x14;
+        assert!(flow.reset_only(&f));
+        let mut extended = [0u8; 55];
+        extended[..54].copy_from_slice(&f);
+        extended[17] = 41;
+        assert!(flow.permits(&extended, true));
+        assert!(!flow.reset_only(&extended));
+        f[47] = 0;
         for out in [true, false] {
             assert!(flow.permits(&f, out));
             assert!(!flow.permits(&f, !out));

@@ -80,9 +80,17 @@ def check(raw, kernel, ssd=False, lab=False):
     require(app[pe:pe+6] == b"PE\0\0d\x86" and app[pe+92:pe+94] == b"\x0a\0",
             "x64 EFI application")
     require(read(root, b"KERNEL~1   ") == kernel, "kernel differs from build")
+    return bytes(app)
 
 
 if __name__ == "__main__":
+    import sys
+    if sys.argv[1:2]==["--guest-files"]:
+        kernel=Path(sys.argv[3]).read_bytes()
+        app=check(Path(sys.argv[2]).read_bytes(),kernel,ssd=True)
+        print(f"FAT_EFI_OK {len(app)} {crc32(app):08x}")
+        print(f"FAT_KERNEL_OK {len(kernel)} {crc32(kernel):08x}")
+        sys.exit(0)
     disk = bytearray((ROOT/"aether/aether-uefi.img").read_bytes())
     expected = (ROOT/"x86_64-unknown-none/release/kernel").read_bytes()
     check(disk, expected)

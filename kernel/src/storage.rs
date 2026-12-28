@@ -259,26 +259,43 @@ fn verify(a: &Arena, mut submit: impl FnMut(u32) -> Result<()>) -> Result<()> {
     {
         return Err("EFI partition");
     }
+    let mut volume = aether_memory::fat12::BootVolume::open(count, |relative| {
+        if relative >= count {
+            return Err("ESP bounds");
+        }
+        read(esp + relative)
+    })?;
     let mut digest = CRC.digest();
     let mut first = true;
-    let length = aether_memory::fat12::read_root(
-        count,
-        b"KERNEL~1   ",
-        |relative| {
-            if relative >= count {
-                return Err("ESP bounds");
+    let size = volume.stream(&[b"EFI        ", b"BOOT       ", b"BOOTX64 EFI"], |chunk| {
+        if first {
+            if chunk.len() < 64 || &chunk[..2] != b"MZ" {
+                return Err("EFI application");
             }
-            read(esp + relative)
-        },
-        |bytes| {
-            if first && !bytes.starts_with(b"\x7fELF\x02\x01\x01") {
-                return Err("kernel header");
+            let start = u32::from_le_bytes(chunk[60..64].try_into().unwrap()) as usize;
+            let header = chunk.get(start..start + 94).ok_or("EFI PE bounds")?;
+            if &header[..6] != b"PE\0\0d\x86"
+                || header[24..26] != [11, 2]
+                || header[92..94] != [10, 0]
+            {
+                return Err("EFI x64 format");
             }
             first = false;
-            digest.update(bytes);
-            Ok(())
-        },
-    )?;
+        }
+        digest.update(chunk);
+        Ok(())
+    })?;
+    let _ = writeln!(Serial, "FAT_EFI_OK {size} {:08x}", digest.finalize());
+    let mut digest = CRC.digest();
+    first = true;
+    let length = volume.stream(&[b"KERNEL~1   "], |bytes| {
+        if first && !bytes.starts_with(b"\x7fELF\x02\x01\x01") {
+            return Err("kernel header");
+        }
+        first = false;
+        digest.update(bytes);
+        Ok(())
+    })?;
     let _ = writeln!(Serial, "FAT_KERNEL_OK {length} {:08x}", digest.finalize());
     Ok(())
 }

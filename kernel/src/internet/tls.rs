@@ -14,6 +14,10 @@ pub struct Session {
     pub response: Vec<u8>,
 }
 impl Session {
+    #[cfg(feature = "cancel-lab")]
+    pub fn waiting_for_peer(&self) -> bool {
+        matches!(self.pending, Some(Event::Read(_))) && self.response.is_empty()
+    }
     pub fn new(url: &str, mode: u8) -> Result<Self> {
         let time = http::epoch(crate::arch::x86_64::rtc::read().ok_or("CLOCK")?).ok_or("CLOCK")?;
         let len = 9 + url.len();

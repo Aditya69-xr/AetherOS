@@ -149,6 +149,53 @@ fn type_ascii(d: &mut Desktop, s: &str) {
 }
 
 #[test]
+fn terminal_text_tools_receive_only_the_selected_text_and_recover() {
+    use Key::*;
+    let mut d = Desktop::new(1280, 720, Stats::default());
+    d.key(Alt(b't'));
+    let sample = "a\nb\nc\nd\ne\nf\ng\nh\ni\nj\nk\nl\n";
+    d.spaces[0].note.text = sample.into();
+    for bad in [None, Some(u64::MAX), Some(0)] {
+        type_ascii(&mut d, "wc Study.txt");
+        d.key_with_worker(Enter, |job| {
+            assert!(matches!(job,Job::Text(s) if s==sample));
+            bad
+        });
+        let p = d.spaces[d.space].terminal.pane();
+        assert!(p.error && p.output.len() == 1);
+        assert_eq!(p.output[0].0, "Text worker failed.");
+    }
+    type_ascii(&mut d, "echo alpha beta > /tmp/count");
+    d.key(Enter);
+    type_ascii(&mut d, "wc /tmp/count");
+    d.key(Enter);
+    assert_eq!(
+        d.spaces[d.space].terminal.pane().output[0].0,
+        "1 line  2 words  11 bytes"
+    );
+    type_ascii(&mut d, "wc /tmp/absent");
+    d.key_with_worker(Enter, |_| panic!("invalid path reached worker"));
+    for (command, first, last, rows) in [
+        ("head Study.txt", "a", "j", 10),
+        ("tail Study.txt", "c", "l", 10),
+        (
+            "wc Study.txt",
+            "12 lines  12 words  24 bytes",
+            "12 lines  12 words  24 bytes",
+            1,
+        ),
+    ] {
+        type_ascii(&mut d, command);
+        d.key(Enter);
+        let p = d.spaces[d.space].terminal.pane();
+        assert!(!p.error);
+        assert_eq!(p.output.len(), rows);
+        assert_eq!(p.output[0].0, first);
+        assert_eq!(p.output[rows - 1].0, last);
+    }
+}
+
+#[test]
 fn terminal_line_editing_completion_and_paste_guards() {
     use Key::*;
     let mut d = Desktop::new(640, 400, Stats::default());

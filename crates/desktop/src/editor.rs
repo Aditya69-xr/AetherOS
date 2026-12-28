@@ -4,6 +4,7 @@ use crate::{
 };
 use alloc::{string::String, vec::Vec};
 
+use zeroize::Zeroize;
 const MAX: usize = 8192;
 #[derive(Default)]
 pub struct Editor {
@@ -19,7 +20,28 @@ pub struct Editor {
     redo: Vec<(String, usize)>,
 }
 
+fn clear_snapshots(list: &mut Vec<(String, usize)>) {
+    for (mut snapshot, _) in list.drain(..) {
+        snapshot.zeroize();
+    }
+}
+impl Drop for Editor {
+    fn drop(&mut self) {
+        self.text.zeroize();
+        self.saved.zeroize();
+        clear_snapshots(&mut self.undo);
+        clear_snapshots(&mut self.redo);
+    }
+}
 impl Editor {
+    fn reserve_edit(&mut self) {
+        if self.text.capacity() < MAX {
+            let mut next = String::with_capacity(MAX);
+            next.push_str(&self.text);
+            self.text.zeroize();
+            self.text = next;
+        }
+    }
     /// All edits pass through the US ASCII keyboard or the internal clipboard.
     /// Byte offsets are therefore character boundaries.
     pub fn rows(&self, width: i32) -> Vec<(usize, usize)> {
@@ -66,7 +88,7 @@ impl Editor {
     }
     fn clear_selection(&mut self) -> bool {
         if self.select {
-            self.text.clear();
+            self.text.zeroize();
             self.pos = 0;
             self.select = false;
             return true;
@@ -87,7 +109,8 @@ impl Editor {
         const TEMPLATE: &str = "[ ] Review layout\n[ ] Tune frame pacing\n[ ] Test shortcuts";
         if self.text.is_empty() && line < 3 {
             self.remember();
-            self.text = TEMPLATE.into();
+            self.text.zeroize();
+            self.text.push_str(TEMPLATE);
         } else {
             if self
                 .text
@@ -119,15 +142,16 @@ impl Editor {
         if self.persistent {
             self.pending = true
         } else {
+            self.saved.zeroize();
             self.saved = Some(self.text.clone())
         }
     }
     fn remember(&mut self) {
         if self.undo.len() == 16 {
-            self.undo.remove(0);
+            self.undo.remove(0).0.zeroize();
         }
         self.undo.push((self.text.clone(), self.pos));
-        self.redo.clear();
+        clear_snapshots(&mut self.redo);
     }
     pub fn revert(&mut self) {
         if self.saved.is_some() {
@@ -137,6 +161,7 @@ impl Editor {
     }
     pub fn restore(&mut self) {
         if let Some(s) = self.saved.as_ref() {
+            self.text.zeroize();
             self.text.clone_from(s);
             self.pos = self.text.len();
             self.select = false
@@ -173,6 +198,7 @@ impl Editor {
             }
             Ctrl(b'c' | b'x') => {
                 if self.select {
+                    zeroize::Zeroize::zeroize(clipboard);
                     clipboard.clone_from(&self.text);
                     if k == Ctrl(b'x') {
                         self.clear_selection();
@@ -186,6 +212,7 @@ impl Editor {
                 }
                 self.clear_selection();
                 let len = clipboard.len().min(MAX - self.text.len());
+                self.reserve_edit();
                 self.text.insert_str(self.pos, &clipboard[..len]);
                 self.pos += len;
             }
@@ -243,6 +270,7 @@ impl Editor {
                         Enter => b'\n',
                         _ => return,
                     };
+                    self.reserve_edit();
                     self.text.insert(self.pos, c as char);
                     self.pos += 1;
                 }

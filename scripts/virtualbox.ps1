@@ -1,4 +1,4 @@
-param([switch]$PrepareOnly,[switch]$Reader,[switch]$Workspace,[switch]$Uefi,[switch]$Internet,[switch]$Portable,[switch]$VirtualSSD)
+param([switch]$PrepareOnly,[switch]$Reader,[switch]$Workspace,[switch]$Uefi,[switch]$Internet,[switch]$Portable,[switch]$VirtualSSD,[switch]$CancelLab)
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 $exe=Join-Path $env:ProgramFiles 'Oracle\VirtualBox\VBoxManage.exe'
@@ -11,6 +11,10 @@ if ($Uefi) {
     if ($Workspace -or $Reader) { throw 'UEFI test uses a dedicated offline VM.' }
     $image=Join-Path $root 'target\aether\aether-uefi.img'
     if($Internet){ $image=Join-Path $root 'target\internet\target\aether\aether-uefi.img' }
+}
+if($CancelLab){
+    if(!$Internet -or !$Uefi -or !$PrepareOnly -or $Portable -or $VirtualSSD){throw 'Dedicated UEFI test VM required'}
+    $image=Join-Path $root 'target\cancel-lab\target\aether\aether-uefi.img'
 }
 if (!(Test-Path -LiteralPath $exe)) { throw 'Install Oracle VirtualBox 7 for Windows first.' }
 if (!(Test-Path -LiteralPath $image)) { throw 'Build Aether before creating the VM.' }
@@ -27,6 +31,7 @@ $bus=if($VirtualSSD){'SATA'}else{'IDE'}
 $hash=(Get-FileHash -LiteralPath $image -Algorithm SHA256).Hash
 $name='Aether OS - '+$hash.Substring(0,10)
 if($Internet){$name='Gxsink Native - '+$hash.Substring(0,10)}
+if($CancelLab){$name='Gxsink Cancel Lab - '+$hash.Substring(0,10)}
 if($Uefi -and !$Internet){$name='Aether UEFI - '+$hash.Substring(0,10)}
 if($Workspace -and $Reader){throw 'Reader cannot mount a workspace disk.'}
 if($Workspace){$name='Aether Workspace - '+$hash.Substring(0,10)}

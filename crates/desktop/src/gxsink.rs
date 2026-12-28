@@ -1,5 +1,14 @@
 //! Offline guides, native HTTPS and the separate legacy helper profile.
 use super::*;
+use zeroize::Zeroizing;
+
+// Reserve the complete input limit before typing, avoiding abandoned prefixes
+// when the allocator would otherwise grow an address buffer.
+fn address(text: &str) -> Zeroizing<String> {
+    let mut input = Zeroizing::new(String::with_capacity(96));
+    input.push_str(text);
+    input
+}
 
 const PAGES: [(&str, &str, [&str; 3]); 5] = [
     (
@@ -105,7 +114,7 @@ pub(super) struct Browser {
     page: usize,
     back: Vec<usize>,
     forward: Vec<usize>,
-    edit: Option<String>,
+    edit: Option<Zeroizing<String>>,
     blocked: bool,
     details: bool,
 }
@@ -234,7 +243,7 @@ impl Browser {
                         return true;
                     }
                     Text(n @ b'1'..=b'6') => {
-                        self.edit = p.links.get((n - b'1') as usize).cloned();
+                        self.edit = p.links.get((n - b'1') as usize).map(|s| address(s));
                         return true;
                     }
                     _ => (),
@@ -248,7 +257,7 @@ impl Browser {
             Esc => return false,
             Ctrl(b'l') => {
                 self.reset_bar();
-                self.edit = Some(String::new())
+                self.edit = Some(address(""))
             }
             Ctrl(b'i') => {
                 self.edit = None;
@@ -260,8 +269,8 @@ impl Browser {
             Home => self.visit(0),
             Enter => {
                 if let Some(mut s) = self.edit.take() {
-                    if self.resolver == Some(LAB) && s == "lab" {
-                        s = LAB_URL.into();
+                    if self.resolver == Some(LAB) && s.as_str() == "lab" {
+                        s = address(LAB_URL);
                     }
                     if self.resolver.is_some() && self.resolver != Some(LAB) {
                         if let Some((_, url)) = self
@@ -269,7 +278,7 @@ impl Browser {
                             .iter()
                             .find(|(name, _)| name.eq_ignore_ascii_case(&s))
                         {
-                            s = String::from(*url)
+                            s = address(url)
                         }
                     }
                     if self.resolver.is_some()
@@ -277,29 +286,32 @@ impl Browser {
                         && !s.contains(':')
                         && s.len() <= 88
                     {
-                        s = format!("https://{s}")
+                        s.insert_str(0, "https://")
                     }
                     if self.resolver.is_some() && self.resolver != Some(LAB) {
                         if let Some(video) = video_id(&s) {
-                            s = format!("https://www.youtube.com/embed/{video}");
+                            let mut target = address("https://www.youtube.com/embed/");
+                            target.push_str(video);
+                            s = target;
                         }
                     }
                     if self.resolver.is_some_and(reader::native)
                         && s.eq_ignore_ascii_case("youtube")
                     {
-                        s = NATIVE_SITES[1].1.into();
+                        s = address(NATIVE_SITES[1].1);
                     }
                     let id = route(&s);
-                    if let Some(i) = id.filter(|&i| PAGES.get(i).is_some_and(|p| p.0 == s)) {
+                    if let Some(i) = id.filter(|&i| PAGES.get(i).is_some_and(|p| p.0 == s.as_str()))
+                    {
                         self.visit(i)
                     } else if match self.resolver {
-                        Some(LAB) => id == Some(6) && s == LAB_URL,
+                        Some(LAB) => id == Some(6) && s.as_str() == LAB_URL,
                         Some(_) => id == Some(5) && reader::candidate(&s),
                         None => false,
                     } {
                         self.next = None;
                         self.previous = self.remote.take().filter(|p| p.serial.is_none());
-                        self.remote = Some(reader::Page::begin(s));
+                        self.remote = Some(reader::Page::begin(core::mem::take(&mut *s)));
                         self.reset_bar();
                     } else {
                         self.leave_page();
@@ -332,7 +344,7 @@ impl Browser {
         if self.shortcuts(r) {
             for (i, (_, url)) in self.sites().iter().enumerate() {
                 if shortcut(r, i).contains(x, y) {
-                    self.edit = Some(String::from(*url));
+                    self.edit = Some(address(url));
                     return true;
                 }
             }
@@ -350,7 +362,7 @@ impl Browser {
             if !self.details {
                 for (i, link) in p.links.iter().enumerate() {
                     if p.row(r, i).contains(x, y) {
-                        self.edit = Some(link.clone());
+                        self.edit = Some(address(link));
                         return true;
                     }
                 }
@@ -431,15 +443,16 @@ impl Browser {
         let (url, title, lines) = &PAGES[self.page];
         let shown = if let Some(s) = &self.edit {
             let cols = (bar.w - 112) as usize / advance(COMPACT, b' ') as usize;
-            format!("{}|", &s[s.len().saturating_sub(cols)..])
+            &s[s.len().saturating_sub(cols)..]
         } else {
-            self.remote
-                .as_ref()
-                .map_or_else(|| String::from(*url), |p| p.url.clone())
+            self.remote.as_ref().map_or(*url, |p| p.url.as_str())
         };
         let clip = c.clip;
         c.clip = clip.intersect(rect(bar.x + 10, bar.y, bar.w - 96, bar.h));
-        c.text(bar.x + 14, bar.y + 8, &shown, COMPACT, TEXT);
+        let end = c.text(bar.x + 14, bar.y + 8, shown, COMPACT, TEXT);
+        if self.edit.is_some() {
+            c.text(end, bar.y + 8, "|", COMPACT, TEXT);
+        }
         c.clip = clip;
         if self.edit.is_none() {
             c.text(bar.x + bar.w - 69, bar.y + 8, "Ctrl + L", BOLD, DIM);
@@ -626,11 +639,11 @@ fn navigation_is_exact_bounded_and_local() {
         "aether://home@other",
         "",
     ] {
-        b.edit = Some(s.into());
+        b.edit = Some(address(s));
         b.key(Key::Enter);
         assert!(b.blocked && b.edit.is_none() && b.page == 3);
     }
-    b.edit = Some("aether://keys".into());
+    b.edit = Some(address("aether://keys"));
     b.key(Key::Enter);
     assert_eq!(b.page, 4);
     b.action(0);

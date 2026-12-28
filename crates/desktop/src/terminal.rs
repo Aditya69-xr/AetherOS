@@ -2,10 +2,12 @@
 //! history or escape interpreter. Each tab has its own independent panes.
 use super::*;
 use alloc::{collections::VecDeque, vec};
+use zeroize::{Zeroize, Zeroizing};
 const COMMANDS: &[&str] = &[
-    "help", "ls", "pwd", "cat", "wc", "echo", "fetch", "mem", "uptime", "clear", "forget",
-    "privacy", "net", "notes", "files", "settings", "study", "build", "focus", "split", "newtab",
-    "gxsink", "dir", "type", "touch", "rm", "del", "uname", "ls /tmp", "ls /home", "calc",
+    "help", "ls", "pwd", "cat", "wc", "head", "tail", "echo", "fetch", "mem", "uptime", "clear",
+    "forget", "privacy", "net", "notes", "files", "settings", "study", "build", "focus", "split",
+    "newtab", "gxsink", "dir", "type", "touch", "rm", "del", "uname", "ls /tmp", "ls /home",
+    "calc",
 ];
 const LIMIT: usize = 256;
 const OUTPUT: usize = 128;
@@ -26,20 +28,46 @@ pub(super) struct Pane {
     draft: String,
     recall: Option<usize>,
 }
+impl Drop for Pane {
+    fn drop(&mut self) {
+        self.line.zeroize();
+        self.draft.zeroize();
+        self.clear_output();
+        for item in &mut self.history {
+            item.zeroize();
+        }
+    }
+}
 impl Pane {
+    fn clear_output(&mut self) {
+        for (text, _) in &mut self.output {
+            text.zeroize();
+        }
+        self.output.clear();
+    }
+    fn reserve_line(&mut self) {
+        if self.line.capacity() < LIMIT {
+            let mut line = String::with_capacity(LIMIT);
+            line.push_str(&self.line);
+            self.line.zeroize();
+            self.line = line;
+        }
+    }
     fn push(&mut self, text: String, color: u32) {
         // A line can be as large as a note. Bound bytes as well as entries.
         let mut bytes = self.output.iter().map(|v| v.0.capacity()).sum::<usize>() + text.capacity();
         while self.output.len() >= OUTPUT || bytes > 16384 {
-            let Some((old, _)) = self.output.pop_front() else {
+            let Some((mut old, _)) = self.output.pop_front() else {
                 break;
             };
             bytes = bytes.saturating_sub(old.capacity());
+            old.zeroize();
         }
         self.output.push_back((text, color));
         self.scroll = 0;
     }
     fn set(&mut self, s: String) {
+        self.line.zeroize();
         self.line = s;
         self.cursor = self.line.len()
     }
@@ -48,7 +76,9 @@ impl Pane {
             return;
         }
         if self.history.len() == HISTORY {
-            self.history.pop_front();
+            if let Some(mut old) = self.history.pop_front() {
+                old.zeroize();
+            }
         }
         self.history.push_back(cmd.into());
     }
@@ -56,6 +86,7 @@ impl Pane {
         let n = self.history.len();
         let current = self.recall.unwrap_or(n);
         if current == n {
+            self.draft.zeroize();
             self.draft.clone_from(&self.line)
         }
         let next = match k {
@@ -105,6 +136,7 @@ impl Pane {
         }
         match k {
             Text(ch) if (32..=126).contains(&ch) && self.line.len() < LIMIT => {
+                self.reserve_line();
                 self.line.insert(self.cursor, ch as char);
                 self.cursor += 1
             }
@@ -144,14 +176,14 @@ impl Pane {
                 self.line.remove(self.cursor);
             }
             Ctrl(b'l') => {
-                self.output.clear();
+                self.clear_output();
                 self.scroll = 0;
                 self.quiet = true
             }
             Ctrl(b'u' | b'c') | Esc => {
                 self.set(String::new());
                 self.recall = None;
-                self.draft.clear();
+                self.draft.zeroize();
                 self.scroll = 0;
                 self.palette = false
             }
@@ -162,6 +194,7 @@ impl Pane {
             }
             ShiftCtrl(b'p') => self.palette = !self.palette,
             ShiftCtrl(b'c') => {
+                clipboard.zeroize();
                 clipboard.clone_from(&self.line);
                 return "Copied input";
             }
@@ -172,6 +205,7 @@ impl Pane {
                 if self.line.len() + clipboard.len() > LIMIT {
                     return "Paste too long";
                 }
+                self.reserve_line();
                 self.line.insert_str(self.cursor, clipboard);
                 self.cursor += clipboard.len();
             }
@@ -299,7 +333,7 @@ impl Terminal {
     }
     fn forget(&mut self, clipboard: &mut String) {
         *self = Self::new(false);
-        clipboard.clear();
+        clipboard.zeroize();
         clipboard.shrink_to_fit();
         self.tip = "Session cleared"
     }
@@ -350,7 +384,7 @@ impl Desktop {
             p.push("Disk error. Restart to check /home.".into(), GOLD)
         }
     }
-    pub(super) fn command(&mut self) {
+    pub(super) fn command(&mut self, worker: impl FnOnce(&str) -> Option<u64>) {
         let private = !self.spaces[self.space].note.persistent;
         let t = &mut self.spaces[self.space].terminal;
         t.tip = "";
@@ -362,9 +396,9 @@ impl Desktop {
             p.palette = false;
             return;
         }
-        let raw = core::mem::take(&mut p.line);
+        let raw = Zeroizing::new(core::mem::take(&mut p.line));
         p.cursor = 0;
-        p.draft.clear();
+        p.draft.zeroize();
         p.recall = None;
         p.scroll = 0;
         let line = raw.trim();
@@ -376,7 +410,7 @@ impl Desktop {
             return;
         }
         if private {
-            p.output.clear();
+            p.clear_output();
             p.quiet = true;
         } else {
             p.remember(&raw);
@@ -385,7 +419,10 @@ impl Desktop {
         p.error = false;
         match line {
             "help" => {
-                p.push("ls  pwd  cat  wc  echo  fetch  mem  uptime".into(), LILAC);
+                p.push(
+                    "ls  pwd  cat  wc  head  tail  echo  fetch  mem  uptime".into(),
+                    LILAC,
+                );
                 p.push("study  build  focus  notes  files  settings".into(), TEXT);
                 p.push("split  newtab  net  privacy  forget  gxsink".into(), TEXT);
                 p.push(
@@ -489,7 +526,7 @@ impl Desktop {
             ),
             "uptime" => p.push(format!("{} seconds", self.stats.seconds), TEXT),
             "clear" => {
-                p.output.clear();
+                p.clear_output();
                 p.scroll = 0;
                 p.quiet = true
             }
@@ -536,10 +573,12 @@ impl Desktop {
             _ if line.starts_with("echo ") => p.push(line[5..].into(), TEXT),
             _ if line.starts_with("cat ")
                 || line.starts_with("type ")
-                || line.starts_with("wc ") =>
+                || line.starts_with("wc ")
+                || line.starts_with("head ")
+                || line.starts_with("tail ") =>
             {
                 let name = line.split_once(' ').unwrap().1.trim();
-                let text = if let Some(data) = aether_memory::service::read(name) {
+                let text = Zeroizing::new(if let Some(data) = aether_memory::service::read(name) {
                     String::from(data)
                 } else if let Some(n) = name.strip_prefix("/home/") {
                     match self.home.as_ref().and_then(|h| h.lookup(n).ok()) {
@@ -570,22 +609,48 @@ impl Desktop {
                         return;
                     };
                     self.spaces[i].note.text.clone()
-                };
+                });
                 let p = self.spaces[self.space].terminal.current();
-                if line.starts_with("wc ") {
-                    p.push(
-                        format!(
-                            "{} lines  {} words  {} bytes",
-                            text.lines().count(),
-                            text.split_ascii_whitespace().count(),
-                            text.len()
-                        ),
-                        TEXT,
-                    )
-                } else if text.is_empty() {
+                let text = if line.starts_with("cat ") || line.starts_with("type ") {
+                    text.as_str()
+                } else {
+                    let Some(report) =
+                        worker(&text).and_then(|n| aether_memory::text_tools::validate(n, &text))
+                    else {
+                        p.error = true;
+                        p.push("Text worker failed.".into(), GOLD);
+                        return;
+                    };
+                    if line.starts_with("wc ") {
+                        let plural = |n: usize| if n == 1 { "" } else { "s" };
+                        p.push(
+                            format!(
+                                "{} line{}  {} word{}  {} byte{}",
+                                report.lines,
+                                plural(report.lines),
+                                report.words,
+                                plural(report.words),
+                                text.len(),
+                                plural(text.len())
+                            ),
+                            TEXT,
+                        );
+                        return;
+                    } else if line.starts_with("head ") {
+                        &text[..report.head_end]
+                    } else {
+                        &text[report.tail_start..]
+                    }
+                };
+                if text.is_empty() {
                     p.push("Empty file".into(), DIM)
                 } else {
-                    for row in text.lines() {
+                    let limit = if line.starts_with("head ") || line.starts_with("tail ") {
+                        10
+                    } else {
+                        usize::MAX
+                    };
+                    for row in text.lines().take(limit) {
                         p.push(row.into(), TEXT)
                     }
                 }

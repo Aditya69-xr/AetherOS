@@ -21,7 +21,7 @@ source=base/"aether/aether-uefi.img"
 image=source.read_bytes()
 kernel=(base/"x86_64-unknown-none/release/kernel").read_bytes()
 check=runpy.run_path(str(root/"tests/uefi_image.py"))["check"]
-check(image,kernel,lab=True)
+loader=check(image,kernel,lab=True)
 firmware=(qemu/"share/edk2-x86_64-code.fd").read_bytes()
 folder=Path(tempfile.mkdtemp(dir=base))
 print(folder,flush=True)
@@ -79,6 +79,10 @@ for mode,devices in [
             raise RuntimeError(("FAT mismatch was not rejected",mode,data[-350:]))
         print("PASS",mode,"rejected divergent FAT")
         continue
+    loader_marker=f"FAT_EFI_OK {len(loader)} {crc32(loader):08x}".encode()
+    if loader_marker not in data:
+        raise RuntimeError(("EFI file mismatch",mode,data[-420:]))
+    print("PASS",mode,loader_marker.decode())
     marker=f"FAT_KERNEL_OK {len(kernel)} {crc32(kernel):08x}".encode()
     if marker not in data:
         raise RuntimeError(("kernel file mismatch",mode,data[-420:]))

@@ -23,15 +23,16 @@ def packets(raw):
         yield packet
 
 
-def verify(raw, expired=False, google=False):
+def verify(raw, expired=False, google=False, cancel=False):
     if not __debug__:
         raise RuntimeError("assertions required")
     resolver=b"dns.google" if google else b"cloudflare-dns.com"
     address=bytes([8,8,8,8]) if google else RESOLVER
-    expected = [resolver]
+    expected = [resolver]*4 if cancel else [resolver]
     if not expired:
         expected.extend([b"example.com", resolver, b"www.youtube.com"])
     connections = {}
+    held=set()
     frames = 0
     for packet in packets(raw):
         frames += 1
@@ -56,7 +57,7 @@ def verify(raw, expired=False, google=False):
         key = (port, remote)
         if key not in connections:
             assert source and tcp[13] == 2 and len(connections) < len(expected)
-            if len(connections) % 2 == 0:
+            if expected[len(connections)]==resolver:
                 assert remote == address
             else:
                 addr = ipaddress.IPv4Address(remote)
@@ -65,11 +66,20 @@ def verify(raw, expired=False, google=False):
         offset = (tcp[12] >> 4) * 4
         assert 20 <= offset <= len(tcp)
         if source:
-            connections[key].extend(tcp[offset:])
+            assert key not in held, "guest transmitted again on a held resolver flow"
+            payload=connections[key]
+            payload.extend(tcp[offset:])
+            if cancel and len(connections)<=3 and len(payload)>=5:
+                if len(payload)>=5+int.from_bytes(payload[3:5],"big"):
+                    held.add(key)
     assert len(connections) == len(expected)
-    for name, payload in zip(expected, connections.values()):
+    if cancel: assert len(held)==3
+    for index,(name, payload) in enumerate(zip(expected, connections.values())):
         assert payload.startswith(b"\x16\x03")
         size = int.from_bytes(payload[3:5], "big")
+        if cancel and index<3:
+            # The only payload permitted on a revoked flow is its ClientHello.
+            assert len(payload)==5+size
         hello = payload[5:5+size]
         assert hello[0] == 1 and b"\x00" + len(name).to_bytes(2, "big") + name in hello
         assert all(value not in payload for value in (b"GET ", b"/dns-query?", b"jNQXAC9IVRw"))
@@ -77,4 +87,4 @@ def verify(raw, expired=False, google=False):
 
 
 if __name__ == "__main__":
-    verify(Path(sys.argv[1]).read_bytes(), "--expired" in sys.argv, "--google" in sys.argv)
+    verify(Path(sys.argv[1]).read_bytes(), "--expired" in sys.argv, "--google" in sys.argv, "--cancel" in sys.argv)

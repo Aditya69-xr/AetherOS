@@ -209,6 +209,21 @@ pub fn route(
     }
 }
 
+/// No file names, handles or service calls. The result is range checked
+/// again by the desktop before slicing the original string.
+pub fn text_tools(
+    memory: &mut Memory,
+    offset: u64,
+    selectors: (u16, u16),
+    data: &str,
+) -> Option<u64> {
+    const TOOL: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/text_tools.elf"));
+    match isolated(memory, offset, selectors, 21, TOOL, data.as_bytes()) {
+        Some(Exit::Code(n)) if n != 0 => Some(n),
+        _ => None,
+    }
+}
+
 /// A different process and private root for each completed document.
 /// The caller chooses the expected protocol, never the wire data.
 pub fn document(
@@ -412,6 +427,13 @@ pub(super) fn check(
             != Some(Exit::Fault(bits, address))
         {
             return Err("input permission check");
+        }
+    }
+    let sample = "\n".repeat(aether_memory::text_tools::LIMIT);
+    for text in ["", "one two\nthree", sample.as_str()] {
+        let result = text_tools(memory, offset, selectors, text);
+        if result != Some(aether_memory::text_tools::scan(text.as_bytes())) {
+            return Err("terminal process contract");
         }
     }
     let mut large = alloc::string::String::from("TLSv1.3|A|");

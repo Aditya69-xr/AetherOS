@@ -221,8 +221,14 @@ fn boot(info: &'static mut BootInfo) -> ! {
                     desk.motion(event)
                 }
             } else if let Some(key) = keyboard.byte(b) {
-                desk.key_with_router(key, |address| {
-                    arch::x86_64::isolation::route(&mut memory, offset, selectors, address)
+                use arch::x86_64::isolation;
+                desk.key_with_worker(key, |job| match job {
+                    desktop::Job::Address(s) => {
+                        isolation::route(&mut memory, offset, selectors, s).map(|id| id as u64)
+                    }
+                    desktop::Job::Text(s) => {
+                        isolation::text_tools(&mut memory, offset, selectors, s)
+                    }
                 })
             }
             #[cfg(not(feature = "internet"))]

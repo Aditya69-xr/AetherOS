@@ -1,5 +1,6 @@
 //! No remote markup, scripts, styles or escape codes enter the compositor.
 use super::*;
+use zeroize::Zeroize;
 
 pub const NATIVE: &str = "Native Cloudflare";
 pub const GOOGLE: &str = "Native Google";
@@ -123,7 +124,47 @@ fn wrapping_respects_width_and_replacement() {
     assert_eq!(page.layout.get_mut().lines, [(0, 1)]);
 }
 
+#[test]
+fn wipe_removes_page_buffers_and_request_id() {
+    let mut p = Page::begin("https://example.com/path".into());
+    p.receive("TLSv1.3|title|body|https://example.com/linked");
+    assert_eq!(p.links.len(), 1);
+    p.serial = Some(9);
+    p.wipe();
+    assert!(p.url.is_empty() && p.title.is_empty() && p.text.is_empty());
+    assert!(p.tls.is_empty() && p.links.is_empty() && p.serial.is_none());
+}
+
+impl Drop for Page {
+    fn drop(&mut self) {
+        self.wipe();
+    }
+}
+
 impl Page {
+    fn wipe(&mut self) {
+        self.url.zeroize();
+        self.title.zeroize();
+        self.text.zeroize();
+        self.links.zeroize();
+        self.tls.zeroize();
+        self.serial = None;
+        self.layout.get_mut().lines.clear();
+    }
+
+    fn new(url: String, title: String, text: String) -> Self {
+        Self {
+            url,
+            title,
+            text,
+            serial: None,
+            tls: String::new(),
+            links: Vec::new(),
+            offset: 0,
+            max: Default::default(),
+            layout: Default::default(),
+        }
+    }
     pub fn begin(url: String) -> Self {
         let title = if url == LAB_URL {
             "Waiting for the second Aether guest..."
@@ -131,12 +172,9 @@ impl Page {
             "Loading via HTTPS..."
         }
         .into();
-        Self {
-            url,
-            serial: Some(0),
-            title,
-            ..Self::default()
-        }
+        let mut page = Self::new(url, title, String::new());
+        page.serial = Some(0);
+        page
     }
     fn parse(data: &str) -> Option<Self> {
         if data.len() > 5800 || !data.bytes().all(|b| (32..=126).contains(&b)) {
@@ -152,30 +190,20 @@ impl Page {
         if title.is_empty() || title.len() > 64 || text.is_empty() || text.len() > 4800 {
             return None;
         }
-        let mut links = Vec::new();
+        let mut page = Self::new(String::new(), title.into(), text.into());
+        page.tls = tls.into();
         for link in parts {
-            if links.len() >= 6 || !candidate(link) {
+            if page.links.len() >= 6 || !candidate(link) {
                 return None;
             }
-            links.push(link.into())
+            page.links.push(link.into())
         }
-        Some(Self {
-            title: title.into(),
-            text: text.into(),
-            links,
-            tls: tls.into(),
-            ..Self::default()
-        })
+        Some(page)
     }
     pub fn receive(&mut self, data: &str) {
         if self.url == LAB_URL {
             let (title,text)=lab_document(data).unwrap_or(("Lab page unavailable","The peer did not provide a complete text document. No public connection was attempted."));
-            *self = Self {
-                url: LAB_URL.into(),
-                title: title.into(),
-                text: text.into(),
-                ..Self::default()
-            };
+            *self = Self::new(LAB_URL.into(), title.into(), text.into());
             return;
         }
         let url = core::mem::take(&mut self.url);
@@ -185,7 +213,7 @@ impl Page {
             }else{
                 ("Page unavailable","Check the address, TLS certificate and connection. Redirects, downloads, private addresses and unsupported sites are blocked. Ctrl + L to retry.")
             };
-            Self{title:title.into(),text:text.into(),..Self::default()}
+            Self::new(String::new(),title.into(),text.into())
         });
         self.url = url;
     }
@@ -254,7 +282,7 @@ impl Page {
                         "DNS over HTTPS via Cloudflare"
                     },
                     "TLS 1.3 with certificate and hostname checks",
-                    "16 KiB body limit. No scripts or video.",
+                    "16 KiB body limit. No scripts or remote video.",
                     "Ctrl + I to return",
                 ]
             } else {
@@ -293,7 +321,8 @@ impl Page {
         for (i, url) in self.links.iter().enumerate() {
             let b = self.row(r, i);
             c.clip = clip.intersect(b);
-            c.text(x, b.y, &format!("{}   {url}", i + 1), BOLD, BLUE);
+            let start = c.text(x, b.y, &format!("{}   ", i + 1), BOLD, BLUE);
+            c.text(start, b.y, url, BOLD, BLUE);
         }
         c.clip = clip.intersect(rect(x, r.y + r.h - 34, w, 30));
         c.text(
