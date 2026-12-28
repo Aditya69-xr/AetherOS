@@ -45,6 +45,7 @@ impl Process {
             Some(Exit::Code(0)) => Ok(Event::Closed),
             Some(Exit::Code(2)) => Err("CERT"),
             Some(Exit::Code(3)) => Err("TLS"),
+            Some(Exit::Code(5)) => Err("TLS_TEST"),
             Some(Exit::Budget) => Err("TLS_CPU"),
             Some(Exit::Fault(..)) => Err("TLS_FAULT"),
             Some(Exit::Trap(_)) => Err("TLS_TRAP"),
@@ -59,14 +60,14 @@ pub(super) fn check(
     offset: u64,
     selectors: (u16, u16),
 ) -> Result<(), &'static str> {
-    for _ in 0..2 {
-        let mut p = Process::spawn(memory, offset, selectors, &[255; 10])?;
+    for (byte, expected) in [(255, "TLS"), (254, "TLS_TEST")] {
+        let mut p = Process::spawn(memory, offset, selectors, &[byte; 10])?;
         let clean = p.mailbox().iter().all(|&b| b == 0);
         p.mailbox().fill(0xa5);
         let rejected = loop {
             match p.resume(None) {
                 Ok(Event::Yield) => continue,
-                Err("TLS") => break true,
+                Err(e) if e == expected => break true,
                 _ => break false,
             }
         };

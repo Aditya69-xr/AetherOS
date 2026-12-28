@@ -1,7 +1,7 @@
 # Keep all toolchain state local, including when called from an existing shell.
 function Invoke-AetherEnvironment([string]$Root, [scriptblock]$Body) {
     $saved = @{}
-    foreach ($key in 'Path','RUSTUP_HOME','RUSTUP_TOOLCHAIN','CARGO_HOME','CARGO_TARGET_DIR','CARGO_PROFILE_RELEASE_TRIM_PATHS','AETHER_DISPLAY','AETHER_RAM') {
+    foreach ($key in 'Path','RUSTUP_HOME','RUSTUP_TOOLCHAIN','CARGO_HOME','CARGO_TARGET_DIR','CARGO_PROFILE_RELEASE_TRIM_PATHS','AETHER_DISPLAY','AETHER_RAM','CC_aether_tls','AR_aether_tls','CFLAGS_aether_tls','AETHER_RING','ZIG_GLOBAL_CACHE_DIR','ZIG_LOCAL_CACHE_DIR') {
         $saved[$key] = [Environment]::GetEnvironmentVariable($key)
     }
     Push-Location -LiteralPath $Root

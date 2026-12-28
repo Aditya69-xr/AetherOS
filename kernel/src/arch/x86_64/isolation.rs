@@ -1,5 +1,5 @@
 //! Single-core scheduler for the embedded, integer-only acceptance executable.
-//! Only built-in integer-only workers can run.
+//! Only built-in workers can run. TLS has private x87/SSE state.
 #[cfg(feature = "internet")]
 pub mod net;
 #[cfg(feature = "internet")]
@@ -12,6 +12,8 @@ use x86_64::{
     registers::control::Cr3, structures::idt::InterruptDescriptorTable, PrivilegeLevel, VirtAddr,
 };
 
+static MF: AtomicU64 = AtomicU64::new(0);
+static XM: AtomicU64 = AtomicU64::new(0);
 static DE: AtomicU64 = AtomicU64::new(0);
 static DB: AtomicU64 = AtomicU64::new(0);
 static NP: AtomicU64 = AtomicU64::new(0);
@@ -23,10 +25,12 @@ static NM: AtomicU64 = AtomicU64::new(0);
 static TIMER: AtomicU64 = AtomicU64::new(0);
 static FAULT: AtomicU64 = AtomicU64::new(0);
 const ELF: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/worker.elf"));
-core::arch::global_asm!(include_str!("switch.S"),timer=sym TIMER,fault=sym FAULT,gp=sym GP,ud=sym UD,nm=sym NM,de=sym DE,db=sym DB,np=sym NP,ss=sym SS,ac=sym AC);
+core::arch::global_asm!(include_str!("switch.S"),timer=sym TIMER,fault=sym FAULT,gp=sym GP,ud=sym UD,nm=sym NM,de=sym DE,db=sym DB,np=sym NP,ss=sym SS,ac=sym AC,mf=sym MF,xm=sym XM);
 
 extern "C" {
     fn dispatch_user(ctx: *mut Context) -> u64;
+    fn task_xm();
+    fn task_mf();
     fn task_de();
     fn task_db();
     fn task_np();
@@ -46,6 +50,18 @@ pub(super) fn install(idt: &mut InterruptDescriptorTable) {
     // SAFETY: each assembly gate consumes the correct hardware stack frame.
     // Kernel timer and page faults tail-call the original handlers unchanged.
     unsafe {
+        MF.store(
+            idt.x87_floating_point.handler_addr().as_u64(),
+            Ordering::SeqCst,
+        );
+        idt.x87_floating_point
+            .set_handler_addr(VirtAddr::from_ptr(task_mf as *const ()));
+        XM.store(
+            idt.simd_floating_point.handler_addr().as_u64(),
+            Ordering::SeqCst,
+        );
+        idt.simd_floating_point
+            .set_handler_addr(VirtAddr::from_ptr(task_xm as *const ()));
         DE.store(idt.divide_error.handler_addr().as_u64(), Ordering::SeqCst);
         idt.divide_error
             .set_handler_addr(VirtAddr::from_ptr(task_de as *const ()));
@@ -107,8 +123,9 @@ struct Context {
     sp: u64,
     ss: u64,
     address: u64,
+    fx: u64,
 }
-const _: () = assert!(core::mem::size_of::<Context>() == 21 * 8);
+const _: () = assert!(core::mem::offset_of!(Context, fx) == 21 * 8);
 struct Task {
     space: Space,
     context: Context,
@@ -119,6 +136,7 @@ impl Task {
     fn step(&mut self) -> Result<Option<Exit>, &'static str> {
         let (root, flags) = Cr3::read();
         let ctx = &mut self.context;
+        ctx.fx = self.space.fx;
         if ctx.cs & 3 != 3 || ctx.ss & 3 != 3 || ctx.flags & 0x3000 != 0 || ctx.flags & 512 == 0 {
             return Err("invalid return context");
         }
@@ -151,7 +169,9 @@ impl Task {
                 (self.slices >= if matches!(self.pid, 18 | 19) { 50 } else { 3 })
                     .then_some(Exit::Budget)
             }
-            512 | 513 | 518 | 519 | 523 | 524 | 525 | 529 => Some(Exit::Trap(event - 512)),
+            512 | 513 | 518 | 519 | 523 | 524 | 525 | 528 | 529 | 531 => {
+                Some(Exit::Trap(event - 512))
+            }
             n if n & 256 != 0 => Some(Exit::Fault(n & !256, ctx.address)),
             _ => return Err("bad scheduler event"),
         })

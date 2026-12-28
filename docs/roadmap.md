@@ -7,17 +7,17 @@ The starting point is the M11 native preview in D:\AetherOS. Use the portable Vi
 | Work | Evidence needed to close it | Status |
 | --- | --- | --- |
 | Connection isolation | Actual guest DNS and HTTPS, rejection on invalid time, worker memory reclaimed after success and failure | Verified on VirtualBox for the tested flows |
-| Network process | Move TCP into user mode, restrict packet access, recover after faults and isolate request policy. | TCP and socket state isolated. Request policy and the NIC broker still privileged |
+| Network process | Move TCP into user mode, restrict packet access, recover after faults and isolate request policy. | TCP, URL policy and HTTP request construction now run in user mode. Device access and final destination checks remain privileged |
 | Process isolation | Separate the UI, terminal, compositor clients and per-site renderer. Test denied file and network access, cross-process writes, fault recovery, preemption and revocation. | Partial. URL, document, parser and TLS tasks already run in user mode |
-| Production TLS | Replace the experimental provider after compatibility and security review. Exercise hostname mismatch, invalid chains, revoked trust, clock errors and entropy failure. Verify root updates. | Open |
-| Browser and media | Supply threads, virtual memory APIs, timers, toolchain and library support for a maintained web engine. Start with local HTML and script conformance. Test audio output and a bounded local video decoder in isolation, then media streaming and synchronized playback. | Open. YouTube provides title and channel only |
+| Production TLS | Replace the experimental provider after compatibility and security review. Exercise hostname mismatch, invalid chains, revoked trust, clock errors and entropy failure. Verify root updates. | Replaced the prerelease provider. Guest certificate and negative clock tests pass. The freestanding ring port, entropy source and update path need review |
+| Browser and media | Supply threads, virtual memory APIs, timers, toolchain and library support for a maintained web engine. Start with local HTML and script conformance. Test audio output and a bounded local video decoder in isolation, then media streaming and synchronized playback. | Isolated QEMU lab tests verify AC97 PCM output. YouTube provides title and channel only |
 
 Boot tests use an in-memory link and an invalid command to check worker recovery. Live tests cover two DNS profiles and a bad clock. Add a private virtual switch with deterministic loss and delayed responses. Retain the guest traffic capture tests for startup, typing, DNS, navigation and rejection. Add cancellation mid-handshake, repeated tab closure and worker crashes. A browser session is private only to the extent demonstrated by storage, memory and traffic tests.
 
 ## M12 · Independent boot and storage
 
 1. Check both GPT copies, FAT chains, x64 loader and kernel bytes on the generated image. The read-only checker covers this step.
-2. The exported UEFI guest boots on a disposable virtual SATA SSD without the build tree or helper services. Next, implement read-only discovery for the selected controller, then test reads and bounds against known data. Add hardware inventory, USB input and network drivers for a named physical test machine.
+2. The exported UEFI guest boots on a disposable virtual SATA SSD without the build tree or helper services. Read-only probes now check GPT mirrors and EFI sectors on emulated AHCI and NVMe. Both rejected individually checksummed headers with inconsistent disk identities. Next, implement runtime block access, filesystem reads and crash recovery. Add hardware inventory, USB input and network drivers for a named physical test machine.
 3. Exercise writes, flushes, power loss, recovery and signed rollback-resistant updates on disposable disk files. Verify that unrelated disks remain untouched. Add an encrypted user volume with a reviewed key management design.
 4. Test a dedicated spare SSD only after identifying the target by model, size and serial and verifying recovery media. Rebuild the partition layout for the actual device capacity. The small VM image is unsuitable for direct installation.
 

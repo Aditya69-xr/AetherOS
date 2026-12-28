@@ -2,7 +2,8 @@
 #![no_main]
 //! One TLS 1.3 client per connection. Only the broker owns sockets.
 extern crate alloc;
-use alloc::{string::String, sync::Arc, vec};
+mod request;
+use alloc::{sync::Arc, vec};
 use core::time::Duration;
 use rustls::{
     client::UnbufferedClientConnection, pki_types::UnixTime, time_provider::TimeProvider,
@@ -63,19 +64,31 @@ impl Channel {
     }
 }
 
+mod selftest;
+fn public_roots() -> RootCertStore {
+    RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned())
+}
+fn provider() -> Arc<rustls::crypto::CryptoProvider> {
+    Arc::new(rustls::crypto::ring::default_provider())
+}
 fn run(args: &[u8], io: Channel) -> Result<(), usize> {
     let epoch = u64::from_le_bytes(args[..8].try_into().unwrap());
-    let (host, request) = args[9..].split_at_checked(args[8] as usize).ok_or(3usize)?;
-    let host = String::from(core::str::from_utf8(host).map_err(|_| 3usize)?);
-    let trust = RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    let mut config = ClientConfig::builder_with_details(
-        Arc::new(rustls_rustcrypto::provider()),
-        Arc::new(Clock(epoch)),
-    )
-    .with_protocol_versions(&[&rustls::version::TLS13])
-    .map_err(|_| 3usize)?
-    .with_root_certificates(trust)
-    .with_no_client_auth();
+    let url = core::str::from_utf8(&args[9..]).map_err(|_| 3usize)?;
+    let site = request::Site::parse(url).ok_or(3usize)?;
+    let endpoint = match args[8] {
+        0 => site,
+        1 => site.dns(false),
+        2 => site.dns(true),
+        _ => return Err(3),
+    };
+    let request = Zeroizing::new(endpoint.request());
+    let host = endpoint.host;
+    let trust = public_roots();
+    let mut config = ClientConfig::builder_with_details(provider(), Arc::new(Clock(epoch)))
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .map_err(|_| 3usize)?
+        .with_root_certificates(trust)
+        .with_no_client_auth();
     config.resumption = rustls::client::Resumption::disabled();
     let mut conn =
         UnbufferedClientConnection::new(Arc::new(config), host.try_into().map_err(|_| 3usize)?)
@@ -102,7 +115,9 @@ fn run(args: &[u8], io: Channel) -> Result<(), usize> {
             State::BlockedHandshake => read = true,
             State::WriteTraffic(mut w) => {
                 if !sent {
-                    let n = w.encrypt(request, &mut output).map_err(|_| 3usize)?;
+                    let n = w
+                        .encrypt(request.as_bytes(), &mut output)
+                        .map_err(|_| 3usize)?;
                     io.write(10, &output[..n]);
                     sent = true;
                 }
@@ -130,9 +145,35 @@ fn run(args: &[u8], io: Channel) -> Result<(), usize> {
         }
     }
 }
+// Verify the register boundary before Rust emits its first SSE instruction.
+// A worker must start clean and retain its own registers across a yield.
+core::arch::global_asm!(
+    r#"
+.section .text._start,"ax"
+.global _start
+_start:
+    pxor xmm1, xmm1
+    pcmpeqb xmm1, xmm15
+    pmovmskb eax, xmm1
+    cmp eax, 65535
+    jne 2f
+    mov eax, 0x473853
+    movd xmm15, eax
+    xor eax, eax
+    int 0x80
+    movd eax, xmm15
+    cmp eax, 0x473853
+    jne 2f
+    jmp tls_main
+2:
+    mov eax, 1
+    mov edi, 4
+    int 0x80
+    ud2
+"#
+);
 #[no_mangle]
-#[link_section = ".text._start"]
-pub extern "C" fn _start(ptr: usize, len: usize) -> ! {
+pub extern "C" fn tls_main(ptr: usize, len: usize) -> ! {
     if !(10..=4096).contains(&len) {
         exit(3)
     }
@@ -144,5 +185,10 @@ pub extern "C" fn _start(ptr: usize, len: usize) -> ! {
             .init(core::ptr::addr_of_mut!(HEAP).cast::<u8>(), 1024 * 1024);
         core::slice::from_raw_parts(ptr as *const u8, len)
     };
+    // An impossible launch record, reserved for the boot check. It exits
+    // without reading the socket or sending any data.
+    if args == [254; 10] {
+        exit(if selftest::check() { 5 } else { 4 })
+    }
     exit(run(args, Channel(ptr - 4096)).err().unwrap_or(0))
 }

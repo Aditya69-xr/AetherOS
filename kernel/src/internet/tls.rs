@@ -1,7 +1,7 @@
 use super::{http, Broker, Result};
 use super::{Nic, Socket};
 use crate::arch::x86_64::isolation::tls::{Event, Process};
-use alloc::{string::String, vec::Vec};
+use alloc::vec::Vec;
 use core::fmt::Write;
 use zeroize::{Zeroize, Zeroizing};
 
@@ -14,18 +14,16 @@ pub struct Session {
     pub response: Vec<u8>,
 }
 impl Session {
-    pub fn new(host: &str, request: String) -> Result<Self> {
-        let request = Zeroizing::new(request);
+    pub fn new(url: &str, mode: u8) -> Result<Self> {
         let time = http::epoch(crate::arch::x86_64::rtc::read().ok_or("CLOCK")?).ok_or("CLOCK")?;
-        let len = 9 + host.len() + request.len();
-        if len > 4096 || host.len() > 255 {
+        let len = 9 + url.len();
+        if url.len() > 96 || mode > 2 {
             return Err("LIMIT");
         }
         let mut args = Zeroizing::new(Vec::with_capacity(len));
         args.extend_from_slice(&time.to_le_bytes());
-        args.push(host.len() as u8);
-        args.extend_from_slice(host.as_bytes());
-        args.extend_from_slice(request.as_bytes());
+        args.push(mode);
+        args.extend_from_slice(url.as_bytes());
         Ok(Self {
             args,
             worker: None,

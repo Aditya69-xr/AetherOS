@@ -5,7 +5,11 @@ use super::{devices, nic::Nic, Serial};
 use crate::arch::x86_64::isolation::net::Socket;
 use alloc::string::String;
 use core::fmt::Write;
-use http::Site;
+#[derive(Clone)]
+struct Site {
+    url: zeroize::Zeroizing<String>,
+    host: String,
+}
 type Result<T> = core::result::Result<T, &'static str>;
 
 pub struct Broker<'a> {
@@ -14,6 +18,26 @@ pub struct Broker<'a> {
     pub selectors: (u16, u16),
 }
 impl Broker<'_> {
+    fn authorize(&mut self, url: String) -> Option<Site> {
+        let url = zeroize::Zeroizing::new(url);
+        if url.len() > 96 {
+            return None;
+        }
+        let mut data = zeroize::Zeroizing::new([0u8; 97]);
+        data[0] = 6;
+        data[1..=url.len()].copy_from_slice(url.as_bytes());
+        let mut out = zeroize::Zeroizing::new([0; 4096]);
+        let n = self.parse(&data[..1 + url.len()], &mut out)?;
+        // The process may approve or reject, but cannot substitute a host.
+        let host = url.strip_prefix("https://")?.split('/').next()?;
+        if n == 0 || host.as_bytes() != &out[..n] {
+            return None;
+        }
+        Some(Site {
+            host: host.into(),
+            url,
+        })
+    }
     fn parse(&mut self, data: &[u8], out: &mut [u8; 4096]) -> Option<usize> {
         use crate::arch::x86_64::isolation;
         let n = isolation::parse_web(self.memory, self.offset, self.selectors, data, out)?;
@@ -69,12 +93,12 @@ impl Reader {
         if !self.ready {
             return Err("ENTROPY");
         }
-        let endpoint = if ip.is_none() {
-            site.dns(self.google)
+        let mode = if ip.is_some() {
+            0
         } else {
-            site.clone()
+            1 + u8::from(self.google)
         };
-        let tls = tls::Session::new(&endpoint.host, endpoint.request())?;
+        let tls = tls::Session::new(&site.url, mode)?;
         let flow = gx_net::Flow {
             mac: self.dev.mac,
             remote: ip.unwrap_or(if self.google { [8; 4] } else { [1; 4] }),
@@ -165,7 +189,7 @@ impl Reader {
             let Some((id, url)) = desk.take_request() else {
                 return;
             };
-            let Some(site) = Site::parse(&url) else {
+            let Some(site) = broker.authorize(url) else {
                 desk.network_status("Address blocked");
                 desk.receive_page(id, "");
                 return;

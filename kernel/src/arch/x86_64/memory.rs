@@ -97,6 +97,40 @@ pub unsafe fn init(map: &[MemoryRegion], offset: u64) -> Result<Memory, &'static
 }
 
 impl Memory {
+    #[cfg(feature = "storage-lab")]
+    pub unsafe fn map_controller(
+        &mut self,
+        offset: u64,
+        bar: u64,
+        pages: u64,
+    ) -> Result<u64, &'static str> {
+        if (!(0xc0000000..0xffff0000).contains(&bar)
+            && !(0x2_0000_0000..(1u64 << 46)).contains(&bar))
+            || !(1..=2).contains(&pages)
+        {
+            return Err("storage BAR");
+        }
+        let offset = VirtAddr::new(offset);
+        let root = offset + Cr3::read().0.start_address().as_u64();
+        // SAFETY: exclusive startup before the first user page table exists.
+        let mut table =
+            unsafe { OffsetPageTable::new(&mut *root.as_mut_ptr::<PageTable>(), offset) };
+        let start = VirtAddr::new(0x4446_0000_0000);
+        let flags = Flags::PRESENT
+            | Flags::WRITABLE
+            | Flags::NO_EXECUTE
+            | Flags::NO_CACHE
+            | Flags::WRITE_THROUGH;
+        for i in 0..pages {
+            let page: Page<Size4KiB> = Page::containing_address(start + i * PAGE);
+            let frame = PhysFrame::containing_address(PhysAddr::new(bar + i * PAGE));
+            // SAFETY: pinned PCI MMIO in the emulated PCI hole, never user accessible.
+            unsafe { table.map_to(page, frame, flags, &mut *self.pool) }
+                .map_err(|_| "storage mapping")?
+                .flush();
+        }
+        Ok(start.as_u64() + (bar & 4095))
+    }
     /// Only at boot, while this CPU exclusively owns the page tables.
     pub unsafe fn map_video(
         &mut self,
@@ -166,6 +200,7 @@ unsafe impl FrameAllocator<Size4KiB> for Owned<'_> {
 }
 
 pub(super) struct Space {
+    pub fx: u64,
     pub root: PhysFrame,
     pub ip: u64,
     pub stack: u64,
@@ -322,7 +357,25 @@ impl Memory {
                     .ignore();
             }
         }
+        // The kernel owns this page for the lifetime of the TLS process.
+        // It is never mapped in the user subtree and reap wipes it.
+        let fx = if cfg!(feature = "internet") && slot == 17 {
+            let frame = owned.allocate_frame().ok_or("SIMD state")?;
+            let area = direct(frame);
+            // SAFETY: exclusive, page-aligned frame. Only the initial control
+            // words are nonzero. FXSAVE64 writes only after dispatch.
+            unsafe {
+                let bytes = area.as_mut_ptr::<u8>();
+                bytes.write_bytes(0, PAGE as usize);
+                bytes.cast::<u16>().write(0x37f);
+                bytes.add(24).cast::<u32>().write(0x1f80);
+            }
+            area.as_u64()
+        } else {
+            0
+        };
         Ok(Space {
+            fx,
             input: input_base,
             #[cfg(feature = "internet")]
             output,

@@ -5,8 +5,14 @@
 
 extern crate alloc;
 mod arch;
+#[cfg(feature = "audio-lab")]
+mod audio;
+#[cfg(feature = "storage-lab")]
+mod dma;
 #[cfg(feature = "internet")]
 mod internet;
+#[cfg(feature = "storage-lab")]
+mod storage;
 #[cfg(all(feature = "internet", feature = "native-reader"))]
 compile_error!("Internet and internal switch profiles require separate images");
 #[cfg(feature = "native-reader")]
@@ -52,6 +58,10 @@ fn boot(info: &'static mut BootInfo) -> ! {
     }
     #[cfg(any(feature = "internet", feature = "native-reader"))]
     let adapter = nic::Nic::start(info);
+    #[cfg(feature = "storage-lab")]
+    let arena = storage::present().then(|| dma::Arena::reserve(info).unwrap_or_else(|s| fail(s)));
+    #[cfg(feature = "audio-lab")]
+    let audio_pages = dma::Arena::reserve(info).unwrap_or_else(|s| fail(s));
     let Some(fb) = info.framebuffer.as_mut() else {
         fail("no framebuffer")
     };
@@ -62,6 +72,17 @@ fn boot(info: &'static mut BootInfo) -> ! {
     // SAFETY: called once before interrupts, using the loader's exclusive map.
     let mut memory =
         unsafe { memory::init(&info.memory_regions, offset) }.unwrap_or_else(|s| fail(s));
+    #[cfg(feature = "storage-lab")]
+    if let Some(arena) = arena {
+        let status = storage::probe(arena, &mut memory, offset, &info.memory_regions)
+            .unwrap_or_else(|s| fail(s));
+        let _ = writeln!(Serial, "STORAGE_READ_OK {status}");
+    }
+    #[cfg(feature = "audio-lab")]
+    {
+        audio::check(audio_pages).unwrap_or_else(|s| fail(s));
+        let _ = writeln!(Serial, "AUDIO_DMA_OK");
+    }
     arch::x86_64::display::configure(fb, &mut memory, offset).unwrap_or_else(|s| fail(s));
     let m = fb.info();
     let format = match m.pixel_format {

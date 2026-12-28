@@ -1,0 +1,40 @@
+//! Runs before network use. The fixture CA never enters the live root store.
+use super::{Arc, Duration, RootCertStore, UnixTime};
+use rustls::{
+    client::{danger::ServerCertVerifier, WebPkiServerVerifier},
+    pki_types::CertificateDer,
+};
+
+pub fn check() -> bool {
+    let mut local = RootCertStore::empty();
+    local
+        .add(CertificateDer::from(
+            &include_bytes!("../fixtures/root.der")[..],
+        ))
+        .unwrap();
+    let leaf = CertificateDer::from(&include_bytes!("../fixtures/leaf.der")[..]);
+    let make = |roots| {
+        WebPkiServerVerifier::builder_with_provider(Arc::new(roots), super::provider())
+            .build()
+            .unwrap()
+    };
+    let verifier = make(local);
+    let check = |verifier: &WebPkiServerVerifier, host: &'static str, time: u64| {
+        verifier
+            .verify_server_cert(
+                &leaf,
+                &[],
+                &host.try_into().unwrap(),
+                &[],
+                UnixTime::since_unix_epoch(Duration::from_secs(time)),
+            )
+            .is_ok()
+    };
+    let valid = 1767225600;
+    let host = "verify.invalid";
+    check(&verifier, host, valid)
+        && !check(&verifier, "other.invalid", valid)
+        && !check(&verifier, host, 1704067200)
+        && !check(&verifier, host, 1830297600)
+        && !check(&make(super::public_roots()), host, valid)
+}

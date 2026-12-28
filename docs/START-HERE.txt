@@ -1,4 +1,4 @@
-Aether Native   /   M11 development preview
+Aether Native   /   M11 and M12 development preview
 
 Extract this ZIP to a writable folder. Open the .vbox file in Oracle
 VirtualBox 7 and start the machine. Keep boot.vdi beside the .vbox file.
@@ -17,7 +17,8 @@ Right Ctrl releases input on the tested Windows setup.
 Aether implements guest networking itself. No host reader, Python service
 or serial bridge is required. VirtualBox provides virtual hardware and NAT.
 TCP and TLS run in separate user processes. The device driver and desktop
-still run in the kernel. The TLS provider is a prerelease.
+still run in the kernel. The TLS port is experimental and relies on CPU entropy.
+The virtual SATA profile reads both GPT copies and checks the EFI sector.
 Only use public test data. No passwords, personal files or sensitive browsing.
 Sites see your public IP and the resolver sees requested domain names.
 VirtualBox can retain logs and saved memory on the host. Choose Power Off

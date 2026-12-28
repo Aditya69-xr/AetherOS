@@ -2,7 +2,10 @@ extern crate alloc;
 #[path = "../../../kernel/src/internet/http.rs"]
 mod http;
 use gx_parser::{body, parse, resolve};
-use http::{public, Site};
+use http::public;
+#[path = "../../gx-tls/src/request.rs"]
+mod request;
+use request::Site;
 
 fn message(mode: u8, host: &str, mime: &str, text: &str) -> Vec<u8> {
     let mut v = vec![mode, host.len() as u8];
@@ -36,6 +39,10 @@ fn current_utc_only() {
 }
 #[test]
 fn request_policy() {
+    let mut out = [0; 4096];
+    assert_eq!(parse(b"\x06https://example.com/path", &mut out), Ok(11));
+    assert_eq!(&out[..11], b"example.com");
+    assert!(parse(&[6, 255], &mut out).is_err());
     let s = Site::parse("https://example.com/path").unwrap();
     assert!(s
         .request()
@@ -62,6 +69,7 @@ fn request_policy() {
         "https://www.youtube.com/embed/1234",
     ] {
         assert!(Site::parse(s).is_none(), "{s}");
+        assert!(parse(format!("\x06{s}").as_bytes(), &mut out).is_err());
     }
 }
 #[test]

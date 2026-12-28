@@ -1,9 +1,12 @@
-# Single CPU, interrupts disabled until the user IRET. Integer-only workers.
+# Single CPU, interrupts disabled until the user IRET. Only the TLS worker has SSE2 enabled.
 .section .bss
 .balign 8
 saved_kernel: .quad 0
 saved_cr0: .quad 0
 active_context: .quad 0
+saved_cr4: .quad 0
+.balign 16
+kernel_fx: .zero 512
 
 .section .text
 .global dispatch_user
@@ -19,8 +22,24 @@ dispatch_user:
     # Block x87/SIMD access during integer-only tasks. Restore on every exit.
     mov rax, cr0
     mov [rip+saved_cr0], rax
+    mov rdx, [rdi+168]
+    test rdx, rdx
+    jz integer_task
+    # No XSAVE/AVX in the guest ABI. Preserve the caller's control bits.
+    and rax, -13
+    mov cr0, rax
+    mov rax, cr4
+    mov [rip+saved_cr4], rax
+    and rax, -262145
+    or rax, 0x600
+    mov cr4, rax
+    fxsave64 [rip+kernel_fx]
+    fxrstor64 [rdx]
+    jmp load_context
+integer_task:
     or rax, 8
     mov cr0, rax
+load_context:
     mov rsp, rdi
     pop rax
     pop rdi
@@ -78,6 +97,8 @@ trap_gate task_db, {db}, 1, 0
 trap_gate task_np, {np}, 11, 1
 trap_gate task_ss, {ss}, 12, 1
 trap_gate task_ac, {ac}, 17, 1
+trap_gate task_mf, {mf}, 16, 0
+trap_gate task_xm, {xm}, 19, 0
 
 .global task_gp
 task_gp:
@@ -139,6 +160,15 @@ save_context:
     out 32, al
     mov eax, 2
 restore_kernel:
+    mov rdx, [rip+active_context]
+    mov rdx, [rdx+168]
+    test rdx, rdx
+    jz restore_control
+    fxsave64 [rdx]
+    fxrstor64 [rip+kernel_fx]
+    mov rdx, [rip+saved_cr4]
+    mov cr4, rdx
+restore_control:
     mov rdx, [rip+saved_cr0]
     mov cr0, rdx
     mov qword ptr [rip+active_context], 0

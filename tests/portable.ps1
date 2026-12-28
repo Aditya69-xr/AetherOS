@@ -28,6 +28,28 @@ try {
     foreach ($setting in 'VMState="poweroff"','uart2="off"','uartmode1="disconnected"','nic1="nat"','memory=4096','firmware="EFI64"','clipboard="disabled"','draganddrop="disabled"') {
         if($info -cnotcontains $setting){throw "Missing $setting"}
     }
+    if($VirtualSSD) {
+        # Boot the extracted copy with a temporary COM1 diagnostic log. The
+        # archive is untouched and the subsequent live check has COM1 detached.
+        $serial=Join-Path $dir 'read-check.log'
+        Invoke-PortableCheck modifyvm $id --uartmode1 file $serial
+        try {
+            Invoke-PortableCheck startvm $id --type headless
+            $started=$true
+            $deadline=(Get-Date).AddSeconds(60)
+            do {
+                Start-Sleep -Milliseconds 400
+                $events=if(Test-Path $serial){Get-Content $serial -Raw}
+            } until ($events -match 'AETHER_READY|AETHER_FAIL' -or (Get-Date) -gt $deadline)
+            if(!$events -or $events -notmatch 'GPT_MIRRORS_OK' -or $events -notmatch 'STORAGE_READ_OK AHCI' -or $events -notmatch 'AETHER_READY'){
+                throw "Guest SATA check failed. See $serial"
+            }
+            Write-Output 'PASS VirtualBox AHCI guest GPT read'
+        } finally {
+            if($started){Invoke-PortableCheck controlvm $id poweroff; $started=$false}
+            Invoke-PortableCheck modifyvm $id --uartmode1 disconnected
+        }
+    }
     Invoke-PortableCheck startvm $id --type headless
     $started=$true
     Start-Sleep -Seconds 10

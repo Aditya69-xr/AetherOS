@@ -1,0 +1,271 @@
+//! Read-only boot probe. QEMU slot 5 or VirtualBox slot 13, 512-byte sectors.
+//! All command and data pages remain reserved even on a timeout.
+use super::{memory::Memory, Serial};
+use bootloader_api::info::MemoryRegionKind;
+use core::fmt::Write;
+use core::sync::atomic::{fence, Ordering};
+use x86_64::instructions::port::Port;
+type Result<T> = core::result::Result<T, &'static str>;
+use super::dma::{Arena, Region};
+const DATA: usize = 4 * 4096;
+fn pci(reg: u32) -> u32 {
+    let slot = if cfg!(feature = "internet") { 13 } else { 5 };
+    // SAFETY: fixed bus 0 function 0 on the single-core virtual test platform.
+    unsafe {
+        Port::new(0xcf8).write(0x80000000u32 | (slot << 11) | reg);
+        Port::new(0xcfc).read()
+    }
+}
+pub fn present() -> bool {
+    // Native IDE profiles have no SATA controller. They never touch ATA ports.
+    !cfg!(feature = "internet") || pci(0) != u32::MAX
+}
+pub fn probe(
+    a: Arena,
+    m: &mut Memory,
+    offset: u64,
+    regions: &[bootloader_api::info::MemoryRegion],
+) -> Result<&'static str> {
+    let _ = writeln!(
+        Serial,
+        "STORAGE_PCI {:x} {:x} {:x} {:x}",
+        pci(0),
+        pci(8),
+        pci(0x10),
+        pci(0x14)
+    );
+    let (name, bar, pages) = match (pci(0), pci(8) >> 8) {
+        (0x28298086, 0x010601) if cfg!(feature = "internet") => ("AHCI", pci(0x24), 1),
+        (0x29228086, 0x010601) if !cfg!(feature = "internet") => ("AHCI", pci(0x24), 1),
+        (0x00101b36, 0x010802) if !cfg!(feature = "internet") && pci(0x10) & 6 == 4 => {
+            ("NVME", pci(0x10), 2)
+        }
+        _ => return Err("storage controller"),
+    };
+    if bar & 1 != 0 {
+        return Err("storage IO BAR");
+    }
+    let addr = (bar & !15) as u64
+        | if pages == 2 {
+            (pci(0x14) as u64) << 32
+        } else {
+            0
+        };
+    let _ = writeln!(Serial, "STORAGE_BAR {name} {addr:x}");
+    if addr >= 1 << 48 {
+        return Err("BAR range");
+    }
+    if regions.iter().any(|r| {
+        r.kind == MemoryRegionKind::Usable
+            && r.start < (addr & !4095) + pages * 4096
+            && r.end > (addr & !4095)
+    }) {
+        return Err("storage RAM overlap");
+    }
+    if !addr.is_multiple_of(if pages == 2 { 4096 } else { 1024 }) {
+        return Err("storage alignment");
+    }
+    // SAFETY: controller and BAR checked above, exclusive early initialization.
+    let base = unsafe { m.map_controller(offset, addr, pages) }?;
+    let regs = Region {
+        ptr: base as *mut u8,
+        size: if pages == 1 { 1024 } else { 8192 },
+    };
+    let command = pci(4) as u16;
+    // SAFETY: only enable MMIO and bus mastering on this dedicated test controller.
+    unsafe { Port::new(0xcfc).write(command | 6u16) }
+    if pages == 1 {
+        ahci(&regs, &a)?
+    } else {
+        nvme(&regs, &a)?
+    }
+    let _ = writeln!(Serial, "GPT_MIRRORS_OK");
+    Ok(name)
+}
+fn ahci(r: &Region, a: &Arena) -> Result<()> {
+    // Port zero. Quiesce firmware DMA before installing CLB and FB.
+    r.put(4, 1 << 31);
+    if r.get(12) & 1 == 0 || r.get(0x128) & 15 != 3 {
+        return Err("AHCI absent");
+    }
+    r.put(0x114, 0);
+    r.put(0x118, r.get(0x118) & !1);
+    r.wait(0x118, 1 << 15, 0)?;
+    r.put(0x118, r.get(0x118) & !16);
+    r.wait(0x118, 1 << 14, 0)?;
+    r.put(0x100, a.phys);
+    r.put(0x104, 0);
+    r.put(0x108, a.phys + 1024);
+    r.put(0x10c, 0);
+    r.put(0x130, u32::MAX);
+    r.put(0x110, u32::MAX);
+    let d = &a.buf;
+    d.put(0, 5 | (1 << 16));
+    d.put(8, a.phys + 2048);
+    // READ DMA EXT, one sector, one PRDT entry.
+    d.put(2048, 0x00258027);
+
+    d.put(2060, 1);
+    d.put(2176, a.phys + DATA as u32);
+    d.put(2188, 511);
+    r.put(0x118, r.get(0x118) | 16);
+    r.wait(0x120, 0x88, 0)?;
+    r.put(0x118, r.get(0x118) | 1);
+    verify(a, |lba| {
+        r.wait(0x120, 0x88, 0)?;
+        d.put(4, 0);
+        d.put(2052, 0x40000000 | lba);
+        r.put(0x110, u32::MAX);
+        fence(Ordering::Release);
+        r.put(0x138, 1);
+        r.wait(0x138, 1, 0)?;
+        fence(Ordering::Acquire);
+        if r.get(0x110) & 0x7d000000 != 0 || r.get(0x120) & 1 != 0 || d.get(4) != 512 {
+            return Err("AHCI read");
+        }
+        Ok(())
+    })
+}
+fn nvme(r: &Region, a: &Arena) -> Result<()> {
+    if r.get(0) & 65535 < 7 || r.get(4) & 0xf000f != 0 {
+        return Err("NVME geometry");
+    }
+    r.put(0x14, 0);
+    r.wait(0x1c, 1, 0)?;
+    r.put(0xc, u32::MAX);
+    r.put(0x24, 7 | (7 << 16));
+    r.put(0x28, a.phys);
+    r.put(0x2c, 0);
+    r.put(0x30, a.phys + 4096);
+    r.put(0x34, 0);
+    r.put(0x14, 0x460001);
+    r.wait(0x1c, 3, 1)?;
+    let d = &a.buf;
+    // One command in flight per queue. The expected phase flips at each wrap.
+    let submit =
+        |q: usize, slot: usize, op: u32, ns: u32, prp: u32, c10: u32, c11: u32| -> Result<()> {
+            let phase = 1 - ((slot as u32 / 8) & 1);
+            let cid = slot as u32 + 1;
+            let slot = slot % 8;
+            let next = (slot as u32 + 1) % 8;
+            let sq = q * 8192 + slot * 64;
+            let cq = q * 8192 + 4096 + slot * 16;
+
+            d.put(sq, op | (cid << 16));
+            d.put(sq + 4, ns);
+            d.put(sq + 24, prp);
+            d.put(sq + 40, c10);
+            d.put(sq + 44, c11);
+            fence(Ordering::Release);
+            r.put(0x1000 + q * 8, next);
+            d.wait(cq + 12, 1 << 16, phase << 16)?;
+            fence(Ordering::Acquire);
+            if d.get(cq + 12) != cid | (phase << 16) || d.get(cq + 8) >> 16 != q as u32 {
+                return Err("NVME completion");
+            }
+            r.put(0x1004 + q * 8, next);
+            Ok(())
+        };
+    let data = a.phys + DATA as u32;
+    submit(0, 0, 6, 1, data, 0, 0)?;
+    // NSFEAT, NLBAF, FLBAS, MC occupy consecutive bytes at offset 24.
+    let format = d.get(DATA + 24);
+    let active = (format >> 16) & 255;
+    let index = (active & 15) | ((active >> 1) & 48);
+    if d.get(DATA) != 4224
+        || d.get(DATA + 4) != 0
+        || active & 0x90 != 0
+        || index > ((format >> 8) & 255)
+        || d.get(DATA + 128 + index as usize * 4) & 0xffffff != 0x090000
+    {
+        return Err("NVME format");
+    }
+    submit(0, 1, 5, 0, a.phys + 12288, 0x70001, 1)?;
+    submit(0, 2, 1, 0, a.phys + 8192, 0x70001, 0x10001)?;
+    let mut slot = 0;
+    verify(a, |lba| {
+        submit(1, slot, 2, 1, data, lba, 0)?;
+        slot += 1;
+        Ok(())
+    })
+}
+// Read only known LBAs from the two generated layouts. No address from an
+// untrusted partition entry is used to program DMA.
+fn verify(a: &Arena, mut submit: impl FnMut(u32) -> Result<()>) -> Result<()> {
+    let (last, esp, count) = if cfg!(feature = "internet") {
+        (131071u32, 2048u32, 8192u32)
+    } else {
+        (4223, 34, 4096)
+    };
+    let mut read = |lba: u32| -> Result<[u8; 512]> {
+        if lba > last {
+            return Err("device bounds");
+        }
+        submit(lba)?;
+        fence(Ordering::Acquire);
+        let mut buf = [0; 512];
+        for (i, b) in buf.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            b.copy_from_slice(&a.buf.get(DATA + i * 4).to_le_bytes());
+        }
+        Ok(buf)
+    };
+    const CRC: crc::Crc<u32> = crc::Crc::<u32>::new(&crc::CRC_32_ISO_HDLC);
+    let mut guid = [0; 16];
+    let mut table = [0; 16384];
+    for (current, other, start) in [(1, last, 2), (last, 1, last - 32)] {
+        let mut h = read(current)?;
+        let word = |i: usize| u64::from_le_bytes(h[i..i + 8].try_into().unwrap());
+        if &h[..8] != b"EFI PART"
+            || word(8) != ((92u64 << 32) | 65536)
+            || word(24) != current as u64
+            || word(32) != other as u64
+            || word(40) != 34
+            || word(48) != (last - 33) as u64
+            || word(72) != start as u64
+            || word(80) != ((128u64 << 32) | 128)
+        {
+            return Err("GPT layout");
+        }
+        let expected = u32::from_le_bytes(h[16..20].try_into().unwrap());
+        h[16..20].fill(0);
+        if CRC.checksum(&h[..92]) != expected {
+            return Err("GPT header CRC");
+        }
+        if current == 1 {
+            guid.copy_from_slice(&h[56..72])
+        } else if guid != h[56..72] {
+            return Err("GPT identity");
+        }
+        for (i, part) in table.as_chunks_mut::<512>().0.iter_mut().enumerate() {
+            let bytes = read(start + i as u32)?;
+            if current == 1 {
+                part.copy_from_slice(&bytes)
+            } else if *part != bytes {
+                return Err("GPT mirrors");
+            }
+        }
+        if CRC.checksum(&table).to_le_bytes() != h[88..92] {
+            return Err("GPT entries CRC");
+        }
+    }
+    if table[..16]
+        != [
+            0x28, 0x73, 0x2a, 0xc1, 0x1f, 0xf8, 0xd2, 0x11, 0xba, 0x4b, 0, 0xa0, 0xc9, 0x3e, 0xc9,
+            0x3b,
+        ]
+        || table[32..40] != (esp as u64).to_le_bytes()
+        || table[40..48] != ((esp + count - 1) as u64).to_le_bytes()
+        || table[128..].iter().any(|&x| x != 0)
+    {
+        return Err("EFI partition");
+    }
+    let boot = read(esp)?;
+    if boot[510..] != [85, 170]
+        || boot[11..13] != [0, 2]
+        || boot[19..21] != (count as u16).to_le_bytes()
+        || &boot[54..62] != b"FAT12   "
+    {
+        return Err("EFI sector");
+    }
+    Ok(())
+}

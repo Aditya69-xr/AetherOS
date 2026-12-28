@@ -1,4 +1,4 @@
-"""Read-only structural checks for the current 4 MiB Aether EFI partition."""
+"""Read-only structural checks for the 2 and 4 MiB Aether EFI partition."""
 from pathlib import Path
 from struct import unpack_from
 from zlib import crc32
@@ -11,8 +11,10 @@ def require(ok, reason):
         raise ValueError(reason)
 
 
-def check(raw, kernel, ssd=False):
-    last, esp = (131071, 2048) if ssd else (8319, 34)
+def check(raw, kernel, ssd=False, lab=False):
+    require(not (ssd and lab),"conflicting layouts")
+    sectors, table=(4096,6) if lab else (8192,12)
+    last, esp = (131071, 2048) if ssd else (sectors+127, 34)
     require(len(raw) == (last+1) * 512, "unexpected image size")
     require(raw[510:512] == b"\x55\xaa" and raw[450] == 0xee
             and unpack_from("<II", raw, 454) == (1, last), "protective MBR")
@@ -33,14 +35,16 @@ def check(raw, kernel, ssd=False):
     require(primary == gpt(last, 1, last-32), "GPT mirrors")
     entries = primary[1]
     require(entries[:16] == bytes.fromhex("28732ac11ff8d211ba4b00a0c93ec93b")
-            and unpack_from("<QQ", entries, 32) == (esp, esp+8191)
+            and unpack_from("<QQ", entries, 32) == (esp, esp+sectors-1)
             and not any(entries[128:]), "EFI partition")
-    fs = raw[esp*512:(esp+8192)*512]
+    fs = raw[esp*512:(esp+sectors)*512]
     require(fs[510:512] == b"\x55\xaa" and
-            unpack_from("<HBHBHHBH", fs, 11) == (512, 2, 1, 2, 512, 8192, 248, 12), "FAT12 layout")
-    fat = fs[512:13*512]
-    require(fat == fs[13*512:25*512], "FAT mirrors")
-    root = fs[25*512:57*512]
+            unpack_from("<HBHBHHBH", fs, 11) == (512, 2, 1, 2, 512, sectors, 248, table), "FAT12 layout")
+    root_start=1+2*table
+    data_start=root_start+32
+    fat=fs[512:(1+table)*512]
+    require(fat == fs[(1+table)*512:root_start*512], "FAT mirrors")
+    root = fs[root_start*512:data_start*512]
     seen = set()
 
     def read(directory, name, folder=False):
@@ -57,7 +61,7 @@ def check(raw, kernel, ssd=False):
         cluster, length = unpack_from("<HI", row, 26)
         data = bytearray()
         while cluster < 0xff8:
-            pos = 57*512 + (cluster-2)*1024
+            pos = data_start*512 + (cluster-2)*1024
             require(2 <= cluster and pos+1024 <= len(fs) and cluster not in seen,
                     "invalid, shared or cyclic FAT chain")
             seen.add(cluster)

@@ -1,4 +1,5 @@
 #![no_std]
+mod policy;
 use core::fmt::Write;
 use serde::Deserialize;
 type Result<T> = core::result::Result<T, &'static str>;
@@ -312,6 +313,12 @@ pub fn render(data: &[u8], host: &str, plain: bool) -> Result<String> {
 // Input is a mode byte, hostname length, hostname and TLS plaintext.
 pub fn parse(input: &[u8], out: &mut [u8; 4096]) -> Result<usize> {
     let (&mode, rest) = input.split_first().ok_or("EMPTY")?;
+    if mode == 6 {
+        let url = core::str::from_utf8(rest).map_err(|_| "URL")?;
+        let (host, _) = policy::validate(url).ok_or("URL")?;
+        out[..host.len()].copy_from_slice(host.as_bytes());
+        return Ok(host.len());
+    }
     let (&n, rest) = rest.split_first().ok_or("NAME")?;
     let (name, raw) = rest.split_at_checked(n as usize).ok_or("NAME")?;
     let host = core::str::from_utf8(name).map_err(|_| "NAME")?;
