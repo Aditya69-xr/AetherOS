@@ -30,7 +30,7 @@ Invoke-AetherEnvironment $PSScriptRoot {
         return
     }
     if ($Task -eq 'test') {
-        Invoke-AetherNative $cargo test --locked -p gx-net -p framebuffer -p boot-log -p aether-memory -p desktop -p notebook
+        Invoke-AetherNative $cargo test --locked -p gx-video -p gx-net -p framebuffer -p boot-log -p aether-memory -p desktop -p notebook
         Invoke-AetherNative $cargo test --locked -p gx-parser --test protocol
         Invoke-AetherNative $cargo test --locked --release -p xtask
         & .\tests\setup.ps1
@@ -39,7 +39,7 @@ Invoke-AetherEnvironment $PSScriptRoot {
     if ($Task -eq 'lint') {
         Invoke-AetherNative $cargo fmt --all '--' --check
         Invoke-AetherNative $cargo clippy --locked -p gx-parser --lib --test protocol '--' -D warnings
-        Invoke-AetherNative $cargo clippy --locked --release -p gx-net -p framebuffer -p boot-log -p aether-memory -p desktop -p notebook -p xtask --all-targets '--' -D warnings
+        Invoke-AetherNative $cargo clippy --locked --release -p gx-video -p gx-net -p framebuffer -p boot-log -p aether-memory -p desktop -p notebook -p xtask --all-targets '--' -D warnings
         Invoke-AetherNative $cargo clippy --locked --release -p kernel --target x86_64-unknown-none '--' -D warnings
         return
     }

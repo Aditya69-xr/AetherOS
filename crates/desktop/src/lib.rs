@@ -13,6 +13,7 @@ mod session;
 mod terminal;
 use terminal::Terminal;
 mod tools;
+mod video;
 mod view;
 use alloc::{format, string::String, vec::Vec};
 use editor::Editor;
@@ -163,6 +164,8 @@ pub struct Desktop {
     date_open: bool,
     calc: Option<tools::Calculator>,
     request_id: u32,
+    video: Option<video::Movie>,
+    generation: u64,
     browser: Option<gxsink::Browser>,
     tabs: Vec<gxsink::Browser>,
     home: Option<ramfs::Files>,
@@ -211,6 +214,8 @@ impl Desktop {
             date_open: false,
             calc: None,
             request_id: 0,
+            video: None,
+            generation: 0,
             browser: None,
             tabs: Vec::new(),
             home: None,
@@ -496,10 +501,12 @@ impl Desktop {
         }
     }
     fn close_browser(&mut self) {
+        self.video = None;
         self.tabs.clear();
         self.browser = None
     }
     fn browse(&mut self) {
+        self.video = None;
         self.tabs.clear();
         self.browser = Some(gxsink::Browser::new(self.resolver));
         self.menu = false;
@@ -569,6 +576,9 @@ impl Desktop {
                 ShiftCtrl(b'k') => self.clear_sessions(),
                 _ => (),
             }
+            return;
+        }
+        if self.video_key(k) {
             return;
         }
         if let Some(browser) = self.browser.as_mut() {
@@ -805,6 +815,12 @@ impl Desktop {
         self.buttons = m.buttons;
         if m.buttons & 1 == 0 {
             self.drag = None
+        }
+        if self.video.is_some() {
+            if press & 1 != 0 {
+                self.video_click();
+            }
+            return;
         }
         if let Some(browser) = self.browser.as_mut() {
             if press & 1 != 0 {

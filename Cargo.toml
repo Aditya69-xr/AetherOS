@@ -1,5 +1,5 @@
 [workspace]
-members = ["kernel","crates/gx-parser","crates/gx-tls","crates/gx-net", "crates/framebuffer", "crates/boot-log", "crates/memory", "crates/desktop", "crates/notebook", "xtask"]
+members = ["kernel","crates/gx-parser","crates/gx-tls","crates/gx-net","crates/gx-video", "crates/framebuffer", "crates/boot-log", "crates/memory", "crates/desktop", "crates/notebook", "xtask"]
 default-members = ["crates/framebuffer", "crates/boot-log", "crates/memory", "crates/desktop", "crates/notebook"]
 resolver = "2"
 

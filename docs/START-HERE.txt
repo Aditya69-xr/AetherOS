@@ -7,7 +7,9 @@ host needs additional memory. The guest expects a PCnet-FAST III adapter
 on the default VirtualBox NAT network and a CPU exposing RDRAND.
 
 Press Ctrl + L, type example.com and press Enter for an HTTPS text page.
-Try yt jNQXAC9IVRw to request a YouTube title and channel. No playback.
+Try yt jNQXAC9IVRw to request a YouTube title and channel. YouTube playback is unavailable.
+In Gxsink, Ctrl + M plays Dusk Orbit, a silent local VP8 sample. Press
+Space or click to pause, resume or replay. Esc returns to your page.
 Use Ctrl + I for connection details. Ctrl + D on a single start tab
 switches Cloudflare and Google encrypted DNS before opening a page.
 Press Alt + W to close the browser. Alt + T opens Terminal. Enter net

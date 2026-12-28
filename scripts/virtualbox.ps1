@@ -120,7 +120,18 @@ if ($Portable) {
     if ($text -match '[A-Za-z]:\\|SharedFolder |stateFile=|trace="true"|hostMode="(RawFile|HostPipe)"' -or
         !$text.Contains('location="boot.vdi"')) {throw 'Unexpected export configuration'}
     $zip=Join-Path $folder 'Aether-Native-VM.zip'
-    Compress-Archive -LiteralPath @($config,$vdi,(Join-Path $root 'docs\START-HERE.txt')) -DestinationPath $zip
+    $licenses=New-Item -ItemType Directory -Path "$folder\licenses"
+    foreach($dep in 'ring-0.17.14','vp8-decoder-0.1.3'){
+        $source=Get-Item "$root\.tools\cargo\registry\src\*\$dep"
+        if(!$source){throw "Missing license source $dep"}
+        foreach($file in (Get-ChildItem $source.FullName -File -Recurse -Include 'LICENSE*','NOTICE*')){
+            $path=Join-Path "$licenses\$dep" $file.FullName.Substring($source.FullName.Length+1)
+            New-Item -ItemType Directory -Force (Split-Path $path) | Out-Null
+            Copy-Item -LiteralPath $file.FullName -Destination $path
+        }
+    }
+    Copy-Item "$root\crates\desktop\assets\*OFL.txt" $licenses.FullName
+    Compress-Archive -LiteralPath @($config,$vdi,$licenses.FullName,(Join-Path $root 'docs\START-HERE.txt')) -DestinationPath $zip
     Write-Output $zip
     return
 }

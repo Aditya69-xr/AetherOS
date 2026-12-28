@@ -6,6 +6,8 @@ pub mod net;
 mod service;
 #[cfg(feature = "internet")]
 pub mod tls;
+#[cfg(feature = "internet")]
+pub mod video;
 use super::memory::{Memory, Space, KERNEL_TEST};
 use core::sync::atomic::{AtomicU64, Ordering};
 use x86_64::{
@@ -159,6 +161,7 @@ impl Task {
                     ctx.ax = self.pid;
                     None
                 } // getpid
+                15 if self.pid == 20 => Some(Exit::Service),
                 12..=14 if self.pid == 19 => Some(Exit::Service),
                 9..=11 if self.pid == 18 => Some(Exit::Service),
                 3..=8 if matches!(self.pid, 9 | 10) => Some(Exit::Service),
@@ -166,7 +169,7 @@ impl Task {
             },
             2 => {
                 self.slices += 1;
-                (self.slices >= if matches!(self.pid, 18 | 19) { 50 } else { 3 })
+                (self.slices >= if matches!(self.pid, 18..=20) { 50 } else { 3 })
                     .then_some(Exit::Budget)
             }
             512 | 513 | 518 | 519 | 523 | 524 | 525 | 528 | 529 | 531 => {

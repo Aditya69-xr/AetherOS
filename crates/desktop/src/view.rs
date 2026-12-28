@@ -65,7 +65,11 @@ impl Desktop {
         if let Some(browser) = &self.browser {
             let b = gxsink::window(w, h);
             if damage.intersect(b.inset(10)) == damage {
-                browser.draw(c, self.tabs.len() + 1);
+                if let Some(movie) = &self.video {
+                    movie.draw(c)
+                } else {
+                    browser.draw(c, self.tabs.len() + 1)
+                };
                 c.reset();
                 return;
             }
@@ -379,7 +383,11 @@ impl Desktop {
             calc.draw(c)
         }
         if let Some(browser) = &self.browser {
-            browser.draw(c, self.tabs.len() + 1)
+            if let Some(movie) = &self.video {
+                movie.draw(c)
+            } else {
+                browser.draw(c, self.tabs.len() + 1)
+            }
         }
         c.reset();
     }

@@ -511,7 +511,7 @@ impl Browser {
                     "Native HTTPS",
                     [
                         "Ctrl + L    Enter a public HTTPS address or yt VIDEO_ID.",
-                        "Small text pages and video titles only. No scripts or playback.",
+                        "Ctrl + M    Play local VP8 demo. YouTube titles only.",
                         if provider == reader::GOOGLE {
                             "Google DoH    /    Ctrl + D to switch DNS. Avoid sensitive data."
                         } else {

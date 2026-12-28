@@ -45,6 +45,51 @@ try {
                 throw "Guest SATA check failed. See $serial"
             }
             Write-Output 'PASS VirtualBox AHCI guest GPT read'
+            function Wait-VideoEvent($token,$count=1){
+                $deadline=(Get-Date).AddSeconds(45)
+                do {
+                    Start-Sleep -Milliseconds 150
+                    $events=Get-Content $serial -Raw
+                    if($events -match 'VIDEO_(LOAD_)?ERROR|AETHER_FAIL'){throw "Playback failed. See $serial"}
+                    if([regex]::Matches($events,$token).Count -ge $count){return}
+                } while((Get-Date) -lt $deadline)
+                throw "Timed out on $token. See $serial"
+            }
+            Invoke-PortableCheck controlvm $id keyboardputscancode 1d 32 b2 9d
+            Wait-VideoEvent VIDEO_STARTED
+            Start-Sleep -Milliseconds 1900
+            Invoke-PortableCheck controlvm $id keyboardputscancode 39 b9
+            Wait-VideoEvent VIDEO_PAUSED
+            Start-Sleep -Milliseconds 300
+            Invoke-PortableCheck controlvm $id screenshotpng "$dir\video.png"
+            Start-Sleep -Milliseconds 550
+            Invoke-PortableCheck controlvm $id screenshotpng "$dir\still.png"
+            Invoke-PortableCheck controlvm $id keyboardputscancode 39 b9
+            Wait-VideoEvent VIDEO_DONE
+            Wait-VideoEvent VIDEO_REAP_OK
+            Start-Sleep -Milliseconds 250
+            Invoke-PortableCheck controlvm $id screenshotpng "$dir\last.png"
+            Add-Type -AssemblyName System.Drawing
+            function Get-ImageSamples($name){
+                $img=[Drawing.Bitmap]::new("$dir\$name.png")
+                try{
+                    foreach($dx in -150,-75,0,75,150){
+                        foreach($dy in -75,-30,0,30,75){
+                            $img.GetPixel($img.Width/2+$dx,$img.Height/2+$dy).ToArgb()
+                        }
+                    }
+                }finally{$img.Dispose()}
+            }
+            $first=Get-ImageSamples video
+            if(($first -join ',') -ne ((Get-ImageSamples still) -join ',')){throw 'Paused image changed'}
+            $last=Get-ImageSamples last
+            if(@(0..24 | Where-Object {$first[$_] -ne $last[$_]}).Count -lt 10){throw 'Video image static'}
+            Invoke-PortableCheck controlvm $id keyboardputscancode 39 b9
+            Wait-VideoEvent VIDEO_STARTED 2
+            Invoke-PortableCheck controlvm $id keyboardputscancode 01 81
+            Wait-VideoEvent VIDEO_REAP_OK 2
+            Write-Output 'PASS VP8 frames, pause, resume, replay and cancel with frame recovery'
+            Write-Output "$dir\video.png"
         } finally {
             if($started){Invoke-PortableCheck controlvm $id poweroff; $started=$false}
             Invoke-PortableCheck modifyvm $id --uartmode1 disconnected

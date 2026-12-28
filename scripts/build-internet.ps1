@@ -12,6 +12,7 @@ Invoke-AetherEnvironment $root {
         Invoke-AetherNative python -I -m zipfile -e $wheel "$root\.tools\zig"
     }
     $old=$env:RUSTFLAGS
+    $oldVideo=$env:AETHER_VIDEO
     $oldNet=$env:AETHER_NET
     $oldTls=$env:AETHER_TLS
     $oldParser=$env:AETHER_PARSER
@@ -35,9 +36,15 @@ Invoke-AetherEnvironment $root {
         $env:AETHER_TLS="$root\target\aether-tls\release\gx-tls"
         Invoke-AetherNative $cargo rustc --locked -p gx-net --features guest --release --target x86_64-unknown-none --bin gx-net '--' '-Clink-arg=-Tcrates/gx-tls/tls.ld' '-Clink-arg=--build-id=none' '-Cstrip=symbols'
         $env:AETHER_NET="$root\target\x86_64-unknown-none\release\gx-net"
+        if(!(Test-Path "$root\.tools\cargo\registry\cache\*\vp8-decoder-0.1.3.crate")){
+            Invoke-AetherNative $cargo fetch --locked
+        }
+        Invoke-AetherNative python -I -S -B scripts/prepare-video.py
+        Invoke-AetherNative $cargo rustc --locked -p gx-video --features guest --release --target x86_64-unknown-none --bin gx-video '--' '-Clink-arg=-Tcrates/gx-tls/tls.ld' '-Clink-arg=--build-id=none' '-Cstrip=symbols'
+        $env:AETHER_VIDEO="$root\target\x86_64-unknown-none\release\gx-video"
         $env:RUSTFLAGS=$kernelFlags
         Invoke-AetherNative $cargo build --locked --release -p kernel --features internet --bin kernel --target x86_64-unknown-none
-    } finally { $env:AETHER_NET=$oldNet; $env:AETHER_TLS=$oldTls; $env:RUSTFLAGS=$old; $env:AETHER_PARSER=$oldParser }
+    } finally { $env:AETHER_VIDEO=$oldVideo; $env:AETHER_NET=$oldNet; $env:AETHER_TLS=$oldTls; $env:RUSTFLAGS=$old; $env:AETHER_PARSER=$oldParser }
     Invoke-AetherNative $cargo build --locked --release -p xtask --features uefi
     $dir="$root\target\internet"
     $dest="$dir\target\x86_64-unknown-none\release"

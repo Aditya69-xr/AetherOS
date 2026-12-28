@@ -54,6 +54,13 @@ try:
     if google:
         control("keyboardputscancode","1d","20","a0","9d")
     control("screenshotpng",out/"start.png")
+    if uefi and not expired:
+        control("keyboardputscancode","1d","32","b2","9d")
+        wait(b"VIDEO_DONE")
+        if b"VIDEO_REAP_OK" not in log.read_bytes(): raise RuntimeError("decoder leak")
+        control("keyboardputscancode","01","81")
+        if trace.stat().st_size>44: raise RuntimeError("unexpected local playback traffic")
+        print("PASS guest VP8 playback without network traffic",flush=True)
     # Numeric destinations must not get DNS, ARP or TCP traffic.
     control("keyboardputscancode","1d","26","a6","9d")
     control("keyboardputstring","127.0.0.1")

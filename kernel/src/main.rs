@@ -196,6 +196,8 @@ fn boot(info: &'static mut BootInfo) -> ! {
             desk.enable_reader(resolver);
         }
     }
+    #[cfg(feature = "internet")]
+    let mut video = arch::x86_64::isolation::video::Video::default();
     let mut keyboard = Keyboard::default();
     let mut mouse = Mouse::default();
     let mut pos = desk.pointer();
@@ -236,6 +238,8 @@ fn boot(info: &'static mut BootInfo) -> ! {
             }
         }
         #[cfg(feature = "internet")]
+        video.cancel_stale(&desk, &mut memory);
+        #[cfg(feature = "internet")]
         net.poll(
             &mut desk,
             &mut internet::Broker {
@@ -254,6 +258,8 @@ fn boot(info: &'static mut BootInfo) -> ! {
         net.poll(&mut desk, |data| {
             arch::x86_64::isolation::document(&mut memory, offset, selectors, data, true)
         });
+        #[cfg(feature = "internet")]
+        video.poll(&mut desk, &mut memory, offset, selectors);
         let next = desk.pointer();
         let current = stats();
         if current.seconds >= sync {
