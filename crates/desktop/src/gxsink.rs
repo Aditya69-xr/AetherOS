@@ -404,7 +404,7 @@ impl Browser {
             if self.resolver == Some(LAB) {
                 "NATIVE TCP    /    LAB"
             } else if self.resolver.is_some_and(reader::native) {
-                "NATIVE HTTPS    /    PREVIEW"
+                "TEXT BROWSER    /    PREVIEW"
             } else if self.resolver.is_some() {
                 "HTTPS    /    TEXT READER"
             } else {
@@ -463,7 +463,7 @@ impl Browser {
         }
         c.fill(rect(r.x + 1, r.y + 94, r.w - 2, 1), EDGE);
         c.fill(rect(r.x + 168, r.y + 95, 1, r.h - 96), EDGE);
-        for (i, label) in ["Start", "Terminal", "Privacy", "Kernel", "Shortcuts"]
+        for (i, label) in ["Start", "Terminal", "Privacy", "About", "Shortcuts"]
             .iter()
             .enumerate()
         {
@@ -509,7 +509,11 @@ impl Browser {
                     if self.resolver == Some(LAB) {
                         "Network    VirtualBox internal switch only"
                     } else if self.resolver.is_some_and(reader::native) {
-                        "Network    Aether TCP and TLS 1.3"
+                        if self.resolver == Some(reader::GOOGLE) {
+                            "Google encrypted DNS    /    Ctrl + D to switch on Start"
+                        } else {
+                            "Cloudflare encrypted DNS    /    Ctrl + D to switch on Start"
+                        }
                     } else if self.resolver.is_some() {
                         "Network    Windows HTTPS helper enabled"
                     } else {
@@ -521,15 +525,19 @@ impl Browser {
         } else if let Some(provider) = self.resolver {
             match self.page {
                 0 if reader::native(provider) => (
-                    "Native HTTPS",
+                    "Browse with Gxsink",
                     [
                         "Ctrl + L    Enter a public HTTPS address or yt VIDEO_ID.",
-                        "Ctrl + M    Play local VP8 demo. YouTube titles only.",
-                        if provider == reader::GOOGLE {
-                            "Google DoH    /    Ctrl + D to switch DNS. Avoid sensitive data."
-                        } else {
-                            "Cloudflare DoH    /    Ctrl + D to switch DNS. Avoid sensitive data."
-                        },
+                        "Ctrl + M    Play a local demo. YouTube titles only.",
+                        "Experimental HTTPS. Avoid passwords and sensitive data.",
+                    ],
+                ),
+                3 if reader::native(provider) => (
+                    "About Gxsink",
+                    [
+                        "Aether loads public text pages without a host browser.",
+                        "Press Ctrl + I for connection details. Ctrl + D changes DNS on Start.",
+                        "Apps share desktop data. Use only public test information.",
                     ],
                 ),
                 2 if reader::native(provider) => (

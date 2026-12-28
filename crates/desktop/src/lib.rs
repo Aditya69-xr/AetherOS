@@ -13,6 +13,7 @@ mod session;
 mod terminal;
 use terminal::Terminal;
 mod tools;
+pub use tools::{CalcPort, Calculator};
 mod video;
 mod view;
 use alloc::{format, string::String, vec::Vec};
@@ -450,6 +451,11 @@ impl Desktop {
     pub fn set_clock(&mut self, base: Option<u64>, elapsed: u64) {
         self.sync_at = elapsed;
         self.rtc = base;
+    }
+    pub fn attach_calculator(&mut self, port: CalcPort) {
+        if let Some(c) = self.calc.as_mut() {
+            c.attach(port);
+        }
     }
     fn show_calc(&mut self) {
         self.menu = false;

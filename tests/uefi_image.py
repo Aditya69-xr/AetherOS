@@ -37,6 +37,12 @@ def check(raw, kernel, ssd=False, lab=False):
     require(entries[:16] == bytes.fromhex("28732ac11ff8d211ba4b00a0c93ec93b")
             and unpack_from("<QQ", entries, 32) == (esp, esp+sectors-1)
             and not any(entries[128:]), "EFI partition")
+    # A fresh distribution has no data outside the ESP and GPT. Compare
+    # in chunks so the 64 MiB virtual SSD does not need a second full copy.
+    for lo, hi in ((34, esp), (esp + sectors, last - 32)):
+        for i in range(lo, hi, 2048):
+            count = min(2048, hi - i) * 512
+            require(raw[i*512:i*512+count] == bytes(count), "data outside boot volume")
     fs = raw[esp*512:(esp+sectors)*512]
     require(fs[510:512] == b"\x55\xaa" and
             unpack_from("<HBHBHHBH", fs, 11) == (512, 2, 1, 2, 512, sectors, 248, table), "FAT12 layout")
@@ -70,8 +76,23 @@ def check(raw, kernel, ssd=False, lab=False):
             cluster = (pair >> (4 if cluster % 2 else 0)) & 4095
         require((folder and length == 0 and data) or
                 (not folder and len(data)-1024 < length <= len(data) and length), "file size")
+        if not folder:
+            require(not any(data[length:]), "data after file")
         return data if folder else data[:length]
 
+    # Match the pinned bootloader configuration byte for byte, including
+    # both logging switches. Duplicate keys and appended data must fail.
+    config = read(root, b"BOOT~1  JSO")
+    require(config == b'''{
+  "frame_buffer": {
+    "minimum_framebuffer_height": 768,
+    "minimum_framebuffer_width": 1024
+  },
+  "log_level": "Trace",
+  "frame_buffer_logging": false,
+  "serial_logging": false,
+  "_test_sentinel": 0
+}''', "unexpected boot settings")
     efi = read(root, b"EFI        ", True)
     boot = read(efi, b"BOOT       ", True)
     app = read(boot, b"BOOTX64 EFI")
@@ -80,6 +101,15 @@ def check(raw, kernel, ssd=False, lab=False):
     require(app[pe:pe+6] == b"PE\0\0d\x86" and app[pe+92:pe+94] == b"\x0a\0",
             "x64 EFI application")
     require(read(root, b"KERNEL~1   ") == kernel, "kernel differs from build")
+    # Only the generated directory records are expected. In particular
+    # reject deleted entries and a firmware-created NvVars file.
+    for directory, count in ((root, 7), (efi, 6), (boot, 6)):
+        require(all(directory[i*32] not in (0, 229) for i in range(count))
+                and not any(directory[count*32:]), "unexpected directory contents")
+    for pos in range(data_start*512, len(fs), 1024):
+        cluster = 2 + (pos - data_start*512)//1024
+        if cluster not in seen:
+            require(not any(fs[pos:pos+1024]), "data in unused FAT space")
     return bytes(app)
 
 
@@ -95,7 +125,9 @@ if __name__ == "__main__":
     expected = (ROOT/"x86_64-unknown-none/release/kernel").read_bytes()
     check(disk, expected)
     for offset in (510, 528, 1024, -512, -1024, 34*512+11, 35*512, disk.index(b"BOOTX64 EFI"),
-                   disk.index(expected)+64):
+                   disk.index(expected)+64, disk.index(b'"serial_logging"')+18,
+                   disk.index(b'"_test_sentinel"')+64, disk.index(b"KERNEL~1   ")+64,
+                   (34+8192)*512-1, (34+8192)*512):
         disk[offset] ^= 1
         try:
             check(disk, expected)
@@ -105,4 +137,4 @@ if __name__ == "__main__":
             raise RuntimeError(f"accepted mutation at {offset}")
         finally:
             disk[offset] ^= 1
-    print("PASS GPT mirrors, FAT12 chains, x64 EFI loader, exact kernel and 9 corruption cases")
+    print("PASS GPT mirrors, FAT12 chains, x64 EFI loader, exact kernel, empty gaps, boot settings and 14 corruption cases")

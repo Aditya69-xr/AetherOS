@@ -244,7 +244,7 @@ impl Memory {
         input: &[u8],
     ) -> Result<Space, &'static str> {
         let parser = cfg!(feature = "internet") && slot == 16;
-        let large_worker = cfg!(feature = "internet") && matches!(slot, 17..=19 | 21);
+        let large_worker = cfg!(feature = "internet") && matches!(slot, 17..=19 | 21 | 22);
         let (program, init, size) = if large_worker {
             aether_memory::elf::tls_segments(image).ok_or("invalid service ELF")?
         } else {

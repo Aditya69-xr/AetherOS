@@ -29,7 +29,7 @@ for sector, mirror, start in [(1, last, 2), (last, 1, last-32)]:
     disk[sector*512:(sector+1)*512] = header
     disk[start*512:(start+32)*512] = entries
 check(disk, kernel, ssd=True)
-for pos in [458, 528, 1056, -512, -1024, esp*512+510]:
+for pos in [458, 528, 1056, -512, -1024, esp*512+510, 34*512, (esp+8192)*512]:
     disk[pos] ^= 1
     try:
         check(disk, kernel, ssd=True)

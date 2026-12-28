@@ -14,6 +14,13 @@ required-features = ["guest"]
 test = false
 bench = false
 
+[[bin]]
+name = "gx-calc"
+path = "src/calc.rs"
+required-features = ["guest"]
+test = false
+bench = false
+
 [dependencies]
 desktop = {path="../desktop"}
 aether-memory = {path="../memory"}

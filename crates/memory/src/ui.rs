@@ -8,6 +8,7 @@ pub const FRAME: u64 = 16;
 pub const ADDRESS: u64 = 17;
 pub const TEXT: u64 = 18;
 pub const REQUEST: u64 = 19;
+pub const CALC: u64 = 20;
 pub const LOST: u32 = 1;
 pub const VIDEO: u32 = 2;
 pub const VIDEO_FAILED: u32 = 4;

@@ -257,7 +257,15 @@ impl Page {
             &if resolver == LAB {
                 String::from("Private switch    /    Native TCP    /    Unencrypted test data")
             } else if native(resolver) {
-                format!("{status}    /    Aether TCP    /    {resolver} DoH")
+                if details {
+                    format!("{status}    /    Aether TCP    /    {resolver} DoH")
+                } else if self.serial.is_some() {
+                    String::from("Connecting...")
+                } else if self.tls.is_empty() {
+                    String::from("Connection unavailable")
+                } else {
+                    String::from("HTTPS    /    Text only")
+                }
             } else {
                 format!("{status}    /    {resolver} DNS    /    Text only")
             },

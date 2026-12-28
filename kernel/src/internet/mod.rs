@@ -56,6 +56,8 @@ struct Exchange {
     tls: tls::Session,
     socket: Socket,
     deadline: u64,
+    started_utc: u64,
+    check_after: u64,
     id: u32,
     last: usize,
     #[cfg(feature = "cancel-lab")]
@@ -132,6 +134,8 @@ impl Reader {
             lookup: ip.is_none(),
             tls,
             deadline: devices::ticks() + 1800,
+            started_utc: time,
+            check_after: devices::ticks() + 100,
             last: 0,
             #[cfg(feature = "cancel-lab")]
             paused: false,
@@ -159,6 +163,18 @@ impl Reader {
         let ex = self.active.as_mut().ok_or("EMPTY")?;
         if now >= ex.deadline {
             return Err("TIMEOUT");
+        }
+        // Also bound the validity of the TLS worker's fixed time while a
+        // connection is in progress, including a VM resume after suspension.
+        if now >= ex.check_after {
+            let utc = self
+                .clock
+                .check(crate::arch::x86_64::rtc::read(), now)
+                .ok_or("CLOCK")?;
+            if !http::within_exchange(ex.started_utc, utc) {
+                return Err("CLOCK");
+            }
+            ex.check_after = now + 100;
         }
         // Only the cancellation lab simulates a delayed server after the
         // ClientHello. Keep normal deadlines and cancellation checks active.

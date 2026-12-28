@@ -163,7 +163,8 @@ impl Task {
                     ctx.ax = self.pid;
                     None
                 } // getpid
-                16..=19 if self.pid == 22 => Some(Exit::Service),
+                20 if self.pid == 23 => Some(Exit::Service),
+                16..=20 if self.pid == 22 => Some(Exit::Service),
                 15 if self.pid == 20 => Some(Exit::Service),
                 12..=14 if self.pid == 19 => Some(Exit::Service),
                 9..=11 if self.pid == 18 => Some(Exit::Service),

@@ -658,16 +658,16 @@ fn budget(c: &mut Canvas, stats: Stats) {
     c.round(b.inset(1), 12, BAR);
     let x = x + 22;
     let y = b.y + 22;
-    c.text(x, y, "MEMORY   /   LIVE", SMALL, MINT);
+    c.text(x, y, "MEMORY   /   OVERVIEW", SMALL, MINT);
     c.text(x, y + 28, &format!("{} MiB", stats.free >> 20), LARGE, TEXT);
-    c.text(x, y + 78, "Free physical frames", BODY, DIM);
+    c.text(x, y + 78, "Available memory", BODY, DIM);
     c.round(rect(x, y + 119, 264, 8), 4, EDGE);
     let free = (264 * stats.free / stats.usable.max(1)) as i32;
     c.round(rect(x, y + 119, free, 8), 4, MINT);
     for (i, (label, val)) in [
         ("Usable at boot", stats.usable),
-        ("Mapped heap", stats.heap),
-        ("Heap in use", stats.used),
+        ("App memory limit", stats.heap),
+        ("App memory used", stats.used),
     ]
     .iter()
     .enumerate()

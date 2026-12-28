@@ -118,6 +118,24 @@ try:
                 control("keyboardputscancode","1c","9c")
             control("screenshotpng",out/"terminal.png")
         print("PASS two guest HTTPS requests",flush=True)
+        if uefi:
+            control("keyboardputscancode","38","2e","ae","b8")
+            wait(b"CALC_RING3_OK")
+            control("keyboardputstring","123-7")
+            control("keyboardputscancode","1c","9c")
+            control("screenshotpng",out/"calculator.png")
+            if cancel:
+                control("keyboardputscancode","44","c4")
+                wait(b"CALC_DENIED")
+                wait(b"CALC_REAP_OK")
+                control("keyboardputstring","42")
+                wait(b"CALC_RING3_OK",2)
+                control("screenshotpng",out/"calc-recovered.png")
+            control("keyboardputscancode","01","81")
+            wait(b"CALC_REAP_OK",2 if cancel else 1)
+            if b"UI_REAP_OK" in log.read_bytes():
+                raise RuntimeError("calculator stopped desktop")
+            print("PASS calculator lifecycle and desktop survival",flush=True)
         if cancel:
             # A test-only F12 faults the user desktop during a live VP8 session.
             control("keyboardputscancode","38","22","a2","b8")
@@ -172,8 +190,9 @@ finally:
 
 
 import runpy
-verify=runpy.run_path(str(root/"tests/native_capture.py"))["verify"]
-verify(trace.read_bytes(),expired,google,cancel)
+capture=runpy.run_path(str(root/"tests/native_capture.py"))
+capture["verify_diagnostics"](log.read_bytes())
+capture["verify"](trace.read_bytes(),expired,google,cancel)
 events=log.read_bytes().splitlines()
 expected=1 if expired else 7 if cancel else 4
 if events.count(b"TLS_REAP_OK")!=expected or b"TLS_FRAME_DELTA" in events:

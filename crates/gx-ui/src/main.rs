@@ -27,6 +27,15 @@ fn panic(_: &core::panic::PanicInfo) -> ! {
         core::hint::spin_loop();
     }
 }
+fn calculator(key: u8) -> Option<[u8; 48]> {
+    if call(CALC, key as u64) != 48 {
+        return None;
+    }
+    let mut out = [0; 48];
+    // SAFETY: only the fixed, validated reply is read while PID 23 is stopped.
+    unsafe { core::ptr::copy_nonoverlapping(SURFACE as *const u8, out.as_mut_ptr(), 48) }
+    Some(out)
+}
 fn job(input: Job<'_>) -> Option<u64> {
     let (op, text) = match input {
         Job::Address(s) => (ADDRESS, s),
@@ -165,6 +174,10 @@ pub extern "C" fn _start(ptr: usize, len: usize) -> ! {
                 }
             } else {
                 #[cfg(feature = "fault-lab")]
+                if b == 0x44 {
+                    let _ = calculator(255);
+                }
+                #[cfg(feature = "fault-lab")]
                 if b == 0x57 {
                     // F11 attempts a request without an address grant.
                     call(REQUEST, 1);
@@ -192,6 +205,7 @@ pub extern "C" fn _start(ptr: usize, len: usize) -> ! {
                     }
                 }
             }
+            desk.attach_calculator(calculator);
         }
     }
 }

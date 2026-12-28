@@ -1,7 +1,10 @@
 use super::*;
 
+pub type CalcPort = fn(u8) -> Option<[u8; 48]>;
 #[derive(Default)]
-pub(super) struct Calculator {
+pub struct Calculator {
+    port: Option<CalcPort>,
+    preview: String,
     entry: String,
     left: Option<i64>,
     op: u8,
@@ -33,7 +36,40 @@ fn display(n: i64) -> String {
     s.trim_end_matches('0').trim_end_matches('.').into()
 }
 impl Calculator {
+    pub fn step(&mut self, b: u8) -> [u8; 48] {
+        self.key(b);
+        let mut out = [0; 48];
+        out[..self.entry.len()].copy_from_slice(self.entry.as_bytes());
+        out[24..24 + self.preview.len()].copy_from_slice(self.preview.as_bytes());
+        out
+    }
+    pub(super) fn attach(&mut self, port: CalcPort) {
+        if self.port.is_none() {
+            self.port = Some(port);
+            self.key(b'C');
+        }
+    }
     fn key(&mut self, b: u8) {
+        if !KEYS.contains(&b) {
+            return;
+        }
+        if let Some(port) = self.port {
+            let Some(out) = port(b) else {
+                self.preview.clear();
+                self.entry = "Unavailable".into();
+                return;
+            };
+            self.entry = label(&out[..24]);
+            self.preview = label(&out[24..]);
+        } else {
+            self.local(b);
+            self.preview = self
+                .left
+                .map(|n| format!("{}  {}", display(n), self.op as char))
+                .unwrap_or_default();
+        }
+    }
+    fn local(&mut self, b: u8) {
         if b == b'C' || self.entry == "Error" || (self.done && (b.is_ascii_digit() || b == b'.')) {
             *self = Self::default()
         }
@@ -146,14 +182,8 @@ impl Calculator {
         c.round(r.inset(1), 9, BAR);
         c.text(r.x + 18, r.y + 12, "Calculator", HEAD, TEXT);
         c.text(r.x + 290, r.y + 12, "x", HEAD, DIM);
-        if let Some(n) = self.left {
-            c.text(
-                r.x + 18,
-                r.y + 39,
-                &format!("{}  {}", display(n), self.op as char),
-                SMALL,
-                DIM,
-            );
+        if !self.preview.is_empty() {
+            c.text(r.x + 18, r.y + 39, &self.preview, SMALL, DIM);
         }
         let s = if self.entry.is_empty() {
             "0"
@@ -186,6 +216,37 @@ impl Calculator {
             );
         }
     }
+}
+
+fn label(data: &[u8]) -> String {
+    let s = data.split(|&v| v == 0).next().unwrap_or_default();
+    if s.len() > 23 || !s.iter().all(|b| b.is_ascii_graphic() || *b == 32) {
+        return "Error".into();
+    }
+    core::str::from_utf8(s).unwrap_or("Error").into()
+}
+impl Drop for Calculator {
+    fn drop(&mut self) {
+        if let Some(port) = self.port.take() {
+            port(0);
+        }
+        zeroize::Zeroize::zeroize(&mut self.entry);
+        zeroize::Zeroize::zeroize(&mut self.preview);
+    }
+}
+#[test]
+fn calculator_protocol() {
+    let mut calc = Calculator::default();
+    for b in b"123+" {
+        calc.step(*b);
+    }
+    let r = calc.step(b'7');
+    assert_eq!(label(&r[..24]), "7");
+    assert_eq!(label(&r[24..]), "123  +");
+    assert_eq!(label(&calc.step(b'=')[..24]), "130");
+    assert_eq!(label(&[255; 24]), "Error");
+    assert_eq!(label(&[b'1'; 24]), "Error");
+    assert_eq!(label(&calc.step(b'C')[..24]), "");
 }
 
 pub fn now(base: Option<u64>, ticks: u64) -> (String, String) {

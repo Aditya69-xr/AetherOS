@@ -127,7 +127,75 @@ impl Process {
     }
 }
 
+#[derive(Default)]
+struct Calculator(Option<Process>);
+impl Calculator {
+    fn close(&mut self, b: &mut Broker<'_>) {
+        if let Some(p) = self.0.take() {
+            if !p.reap(b.memory) {
+                crate::fail("calculator frame leak")
+            }
+            let _ = writeln!(Serial, "CALC_REAP_OK");
+        }
+    }
+    fn step(&mut self, b: &mut Broker<'_>, key: u8) -> Option<Zeroizing<[u8; 48]>> {
+        if key == 0 {
+            self.close(b);
+            return None;
+        }
+        if !b"C<%/789*456-123+0.=".contains(&key) && !(cfg!(feature = "cancel-lab") && key == 255) {
+            return None;
+        }
+        if self.0.is_none() {
+            let mut input = Zeroizing::new([0u8; 10]);
+            input[0] = key;
+            self.0 = Some(
+                Process::launch(
+                    b.memory,
+                    b.offset,
+                    b.selectors,
+                    &input[..],
+                    23,
+                    include_bytes!(env!("AETHER_CALC")),
+                    0,
+                )
+                .ok()?,
+            );
+            let _ = writeln!(Serial, "CALC_RING3_OK");
+        } else if let Some(p) = self.0.as_mut() {
+            p.task.context.ax = u64::from(key);
+        }
+        let p = self.0.as_mut()?;
+        p.task.slices = 0;
+        for _ in 0..16 {
+            match without_interrupts(|| p.task.step()) {
+                Ok(None) => continue,
+                Ok(Some(Exit::Service)) if p.task.context.di == 48 => {
+                    let mut reply = Zeroizing::new([0u8; 48]);
+                    reply.copy_from_slice(&p.mailbox()[..48]);
+                    if reply[23] == 0
+                        && reply[47] == 0
+                        && reply
+                            .iter()
+                            .all(|c| *c == 0 || b"0123456789.-+*/ Eror".contains(c))
+                    {
+                        return Some(reply);
+                    }
+                    break;
+                }
+                Ok(Some(Exit::Denied)) => {
+                    let _ = writeln!(Serial, "CALC_DENIED");
+                    break;
+                }
+                _ => break,
+            }
+        }
+        self.close(b);
+        None
+    }
+}
 struct Client {
+    calculator: Calculator,
     process: Process,
     desk: Portal,
     keyboard: Keyboard,
@@ -161,6 +229,7 @@ impl Client {
         )?;
         Ok(Self {
             process,
+            calculator: Calculator::default(),
             desk: Portal {
                 status: "Idle",
                 ..Portal::default()
@@ -268,8 +337,25 @@ impl Client {
                 FRAME if arg == 0 => {
                     let state =
                         Surface::parse(p.mailbox(), self.size.0, self.size.1).ok_or("UI bounds")?;
+                    if self.calculator.0.is_some() && (state.video.is_some() || state.ids != [0; 4])
+                    {
+                        return Err("UI mixed session");
+                    }
                     self.desk.sync(&state);
                     return Ok(Some(state));
+                }
+                CALC if arg <= 255 => {
+                    if self.desk.movie.is_some()
+                        || self.desk.active.is_some()
+                        || !self.desk.queue.is_empty()
+                    {
+                        0
+                    } else if let Some(reply) = self.calculator.step(b, arg as u8) {
+                        p.send_window(&reply[..]);
+                        48
+                    } else {
+                        0
+                    }
                 }
                 ADDRESS | TEXT => {
                     if self.enters == 0 || arg > if op == ADDRESS { 96 } else { 8192 } {
@@ -373,6 +459,7 @@ pub fn run(
             }
         };
         // Close dependencies before their parent, in reverse allocation order.
+        client.calculator.close(&mut broker);
         net.revoke(&mut broker);
         client.desk.movie = None;
         video.cancel_stale(&client.desk, broker.memory);

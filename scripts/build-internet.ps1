@@ -14,6 +14,7 @@ Invoke-AetherEnvironment $root {
         Invoke-AetherNative python -I -m zipfile -e $wheel "$root\.tools\zig"
     }
     $old=$env:RUSTFLAGS
+    $oldCalc=$env:AETHER_CALC
     $oldUi=$env:AETHER_UI
     $oldVideo=$env:AETHER_VIDEO
     $oldNet=$env:AETHER_NET
@@ -46,11 +47,13 @@ Invoke-AetherEnvironment $root {
         Invoke-AetherNative $cargo rustc --locked -p gx-video --features guest --release --target x86_64-unknown-none --bin gx-video '--' '-Clink-arg=-Tcrates/gx-tls/tls.ld' '-Clink-arg=--build-id=none' '-Cstrip=symbols'
         $env:AETHER_VIDEO="$root\target\x86_64-unknown-none\release\gx-video"
         $uiFeatures=if($CancelLab){'fault-lab'}else{'guest'}
+        Invoke-AetherNative $cargo rustc --locked -p gx-ui --features $uiFeatures --release --target x86_64-unknown-none --bin gx-calc '--' '-Clink-arg=-Tcrates/gx-tls/tls.ld' '-Clink-arg=--build-id=none' '-Cstrip=symbols'
+        $env:AETHER_CALC="$root\target\x86_64-unknown-none\release\gx-calc"
         Invoke-AetherNative $cargo rustc --locked -p gx-ui --features $uiFeatures --release --target x86_64-unknown-none --bin gx-ui '--' '-Clink-arg=-Tcrates/gx-tls/tls.ld' '-Clink-arg=--build-id=none' '-Cstrip=symbols'
         $env:AETHER_UI="$root\target\x86_64-unknown-none\release\gx-ui"
         $env:RUSTFLAGS=$kernelFlags
         Invoke-AetherNative $cargo build --locked --release -p kernel --features $profileName --bin kernel --target x86_64-unknown-none
-    } finally { $env:AETHER_UI=$oldUi; $env:AETHER_VIDEO=$oldVideo; $env:AETHER_NET=$oldNet; $env:AETHER_TLS=$oldTls; $env:RUSTFLAGS=$old; $env:AETHER_PARSER=$oldParser }
+    } finally { $env:AETHER_CALC=$oldCalc; $env:AETHER_UI=$oldUi; $env:AETHER_VIDEO=$oldVideo; $env:AETHER_NET=$oldNet; $env:AETHER_TLS=$oldTls; $env:RUSTFLAGS=$old; $env:AETHER_PARSER=$oldParser }
     Invoke-AetherNative $cargo build --locked --release -p xtask --features uefi
     $dir="$root\target\$profileName"
     $dest="$dir\target\x86_64-unknown-none\release"

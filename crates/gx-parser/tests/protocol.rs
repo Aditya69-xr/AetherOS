@@ -20,6 +20,13 @@ fn message(mode: u8, host: &str, mime: &str, text: &str) -> Vec<u8> {
     v
 }
 #[test]
+fn fixed_certificate_time_expires_after_suspend() {
+    assert!(http::within_exchange(100, 120));
+    assert!(!http::within_exchange(100, 121));
+    assert!(!http::within_exchange(100, 99));
+    assert!(!http::within_exchange(0, u64::MAX));
+}
+#[test]
 fn current_utc_only() {
     assert_eq!(http::epoch(2026010100000), Some(1767225600));
     assert_eq!(

@@ -52,6 +52,10 @@ impl ClockGuard {
     }
 }
 
+pub fn within_exchange(start: u64, now: u64) -> bool {
+    now.checked_sub(start).is_some_and(|elapsed| elapsed <= 20)
+}
+
 // The parser is untrusted. Never let it route TLS to a local service.
 pub fn public(data: &[u8]) -> Option<[u8; 4]> {
     let bytes: [u8; 4] = data.try_into().ok()?;

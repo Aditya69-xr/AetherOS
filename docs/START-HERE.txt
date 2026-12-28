@@ -12,7 +12,9 @@ In Gxsink, Ctrl + M plays Dusk Orbit, a silent local VP8 sample. Press
 Space or click to pause, resume or replay. Esc returns to your page.
 Use Ctrl + I for connection details. Ctrl + D on a single start tab
 switches Cloudflare and Google encrypted DNS before opening a page.
-Press Alt + W to close the browser. Alt + T opens Terminal. Enter net
+Press Alt + W to close the browser. Alt + C opens Calculator. Type
+123-7 and press Enter to see 116. Esc closes it and discards its state.
+Alt + T opens Terminal. Enter net
 to see the network profile and connection status without sending traffic.
 Try echo alpha beta > /tmp/demo, followed by wc /tmp/demo. The wc,
 head and tail tools process the selected text in a separate guest process.
@@ -24,8 +26,8 @@ Right Ctrl releases input on the tested Windows setup.
 
 Aether implements guest networking itself. No host reader, Python service
 or serial bridge is required. VirtualBox provides virtual hardware and NAT.
-The desktop, TCP and TLS run in separate user processes. Apps still share
-one desktop process. Device drivers and display output run in the kernel.
+The desktop, Calculator logic, TCP and TLS run in separate user processes.
+Gxsink, Notes and Terminal share the desktop. Device drivers and display output run in the kernel.
 The TLS port is experimental and relies on CPU entropy.
 The SATA test reads both GPT and FAT copies, the EFI loader and the kernel.
 Only use public test data. No passwords, personal files or sensitive browsing.
