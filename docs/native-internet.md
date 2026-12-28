@@ -60,7 +60,7 @@ See the [roadmap](roadmap.md) for open work.
 
 ## M12 virtual SSD
 
-The disposable image builder copies the checked 4 MiB EFI filesystem to LBA 2048, adjusts the hidden-sector count, rewrites the protective MBR, moves the backup GPT to the final sector and checks both CRCs and the kernel bytes. The remaining space is unallocated. The image is a small VirtualBox firmware test fixture. Firmware reads the boot files before the kernel starts. The internet build recognizes the VirtualBox SATA profile on PCI slot 13 and the original IDE profile without an AHCI device. On SATA, Aether reads 67 sectors through its own driver. It checks header and entry CRCs, matching GPT copies, a single fixed EFI partition and FAT12 boot metadata. These checks detect structural damage and cannot authenticate the image. The offline lab tests both AHCI and NVMe on QEMU slot 5. See [device tests](device-lab.md). There is no persistent filesystem on the boot disk. Do not write this image to physical media.
+The disposable image builder copies the checked 4 MiB EFI filesystem to LBA 2048, adjusts the hidden-sector count, rewrites the protective MBR, moves the backup GPT to the final sector and checks both CRCs and the kernel bytes. The remaining space is unallocated. The image is a small VirtualBox firmware test fixture. Firmware reads the boot files before the kernel starts. The internet build recognizes the VirtualBox SATA profile on PCI slot 13 and the original IDE profile without an AHCI device. On SATA, Aether first reads 67 sectors through its own driver to check header and entry CRCs, matching GPT copies, a single fixed EFI partition and FAT12 boot metadata. It then compares the two FATs, scans the root directory and reads the complete kernel file through its cluster chain. These checks detect structural damage and cannot authenticate the image. The offline lab tests both AHCI and NVMe on QEMU slot 5. See [device tests](device-lab.md). There is no persistent filesystem on the boot disk. Do not write this image to physical media.
 
 ## Reproduce
 
@@ -78,4 +78,4 @@ python -I -B -S tests/internet.py --uefi --expired
 .\tests\portable.ps1 -VirtualSSD
 ~~~
 
-The portable test outputs a screenshot path for manual inspection. The native UEFI disk is target/internet/target/aether/aether-uefi.img and the BIOS disk is target/internet/target/aether/aether.img. Portable export creates a fresh machine and unregisters it without deleting its disk. Both the portable export and the source archive are unsigned development bundles.
+The portable test reports paths to the paused clip and the HTTPS page for manual inspection. The native UEFI disk is target/internet/target/aether/aether-uefi.img and the BIOS disk is target/internet/target/aether/aether.img. Portable export creates a fresh machine and unregisters it without deleting its disk. Both the portable export and the source archive are unsigned development bundles.
