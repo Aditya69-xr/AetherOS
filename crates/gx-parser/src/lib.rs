@@ -247,15 +247,21 @@ pub fn render(data: &[u8], host: &str, plain: bool) -> Result<String> {
     let raw = core::str::from_utf8(data).map_err(|_| "UTF8")?;
     let mut title = clean(host, 64);
     let mut text = String::new();
+    let mut links = passive::Links::new();
     if plain {
         text = clean(raw, 3800);
     } else {
-        passive::extract(raw, &mut title, &mut text)?;
+        passive::extract(raw, &mut title, &mut text, &mut links)?;
     }
     if text.trim().is_empty() {
         return Err("EMPTY");
     }
     write!(out, "TLSv1.3|{}|{}", title, text).map_err(|_| "OUTPUT")?;
+    for link in &links {
+        if out.capacity() - out.len() > link.len() {
+            write!(out, "|{link}").map_err(|_| "OUTPUT")?;
+        }
+    }
     Ok(out)
 }
 

@@ -80,6 +80,7 @@ def verify_hello(hello, name):
 def check_fresh(hello, name, randoms, shares):
     random, share = verify_hello(hello, name)
     assert random != bytes(32) and random not in randoms, "reused or blank client random"
+    assert share[:2] == bytes([0, 29]), "unexpected initial group"
     assert share not in shares, "reused TLS key share"
     randoms.add(random)
     shares.add(share)
@@ -118,6 +119,7 @@ def check_records(payload, name, randoms, shares, held=False, expired=False):
             encrypted += 1
         pos = end
     assert hellos and (held or expired or encrypted >= 2)
+    return hellos - 1
 
 
 def verify(raw, expired=False, google=False, cancel=False):
@@ -126,6 +128,8 @@ def verify(raw, expired=False, google=False, cancel=False):
     resolver=b"dns.google" if google else b"cloudflare-dns.com"
     address=bytes([8,8,8,8]) if google else RESOLVER
     expected = [resolver]*4 if cancel else [resolver]
+    if cancel:
+        expected.extend([b"example.org", resolver])
     if not expired:
         expected.extend([b"example.com", resolver, b"www.youtube.com"])
     connections = {}
@@ -172,9 +176,11 @@ def verify(raw, expired=False, google=False, cancel=False):
     assert len(connections) == len(expected)
     if cancel: assert len(held)==3
     randoms, shares = set(), set()
+    retries = 0
     for index,(name, payload) in enumerate(zip(expected, connections.values())):
-        check_records(payload, name, randoms, shares, cancel and index < 3, expired)
+        retries += check_records(payload, name, randoms, shares, cancel and index < 3, expired)
         assert all(value not in payload for value in (b"GET ", b"/dns-query?", b"jNQXAC9IVRw"))
+    print("TLS retries", retries)
     print("PASS", frames, "VM frames,", len(connections), "expected TLS flows, no other connections")
 
 

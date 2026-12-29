@@ -6,6 +6,14 @@ use rustls::{
 };
 
 pub fn check() -> bool {
+    let groups = super::provider();
+    if !groups.kx_groups.iter().map(|group| group.name()).eq([
+        rustls::NamedGroup::X25519,
+        rustls::NamedGroup::secp384r1,
+        rustls::NamedGroup::secp256r1,
+    ]) {
+        return false;
+    }
     let mut local = RootCertStore::empty();
     local
         .add(CertificateDer::from(

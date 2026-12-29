@@ -59,7 +59,9 @@ fn boot(info: &'static mut BootInfo) -> ! {
     #[cfg(any(feature = "internet", feature = "native-reader"))]
     let adapter = nic::Nic::start(info);
     #[cfg(feature = "storage-lab")]
-    let arena = storage::present().then(|| dma::Arena::reserve(info).unwrap_or_else(|s| fail(s)));
+    let arena = storage::discover()
+        .unwrap_or_else(|s| fail(s))
+        .map(|slot| (slot, dma::Arena::reserve(info).unwrap_or_else(|s| fail(s))));
     #[cfg(feature = "audio-lab")]
     let audio_pages = dma::Arena::reserve(info).unwrap_or_else(|s| fail(s));
     let Some(fb) = info.framebuffer.as_mut() else {
@@ -73,8 +75,8 @@ fn boot(info: &'static mut BootInfo) -> ! {
     let mut memory =
         unsafe { memory::init(&info.memory_regions, offset) }.unwrap_or_else(|s| fail(s));
     #[cfg(feature = "storage-lab")]
-    if let Some(arena) = arena {
-        let status = storage::probe(arena, &mut memory, offset, &info.memory_regions)
+    if let Some((slot, arena)) = arena {
+        let status = storage::probe(slot, arena, &mut memory, offset, &info.memory_regions)
             .unwrap_or_else(|s| fail(s));
         let _ = writeln!(Serial, "STORAGE_READ_OK {status}");
     }

@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 import time
 import sys
-if set(sys.argv[1:]).difference(('--large', '--audio', '--bad-fat', '--bad-mirror')):
+if set(sys.argv[1:]).difference(('--large', '--audio', '--bad-fat', '--bad-mirror', '--moved', '--ambiguous')):
     raise SystemExit("Unknown storage test option")
 import struct
 from zlib import crc32
@@ -72,10 +72,16 @@ def large_fixture(disk, payload):
             raise RuntimeError("incorrect disk bytes at "+part)
 
 
+slot = 11 if "--moved" in sys.argv else 5
+ambiguous = "--ambiguous" in sys.argv
+if ambiguous and (negative or bad_fat):
+    raise ValueError("select a single negative test")
 for mode,devices in [
-    ("AHCI",["-device","ich9-ahci,id=ssd,addr=05.0","-device","ide-hd,drive=test,bus=ssd.0"]),
-    ("NVME",["-device","nvme,drive=test,serial=AETHERLAB,addr=05.0"]),
+    ("AHCI",["-device",f"ich9-ahci,id=ssd,addr={slot:02x}.0","-device","ide-hd,drive=test,bus=ssd.0"]),
+    ("NVME",["-device",f"nvme,drive=test,serial=AETHERLAB,addr={slot:02x}.0"]),
 ]:
+    if ambiguous:
+        devices.extend(["-device","ich9-ahci,id=unused,addr=0c.0"])
     log=folder/(mode+".log")
     disk=folder/(mode+".img")
     payload=bytearray(image)
@@ -123,6 +129,13 @@ for mode,devices in [
     data=log.read_bytes() if log.exists() else b""
     if hashlib.sha256(disk.read_bytes()).digest()!=before or source.read_bytes()!=image:
         raise RuntimeError("disk file changed")
+    if ambiguous:
+        if b"AETHER_FAIL ambiguous storage" not in data or any(tok in data for tok in (b"STORAGE_BAR",b"STORAGE_SECTORS",b"AETHER_READY")):
+            raise RuntimeError(("ambiguous device accepted",mode,data[-400:]))
+        print("PASS",mode,"refused ambiguous storage before controller setup")
+        continue
+    if f"STORAGE_SLOT {slot}".encode() not in data.splitlines():
+        raise RuntimeError(("wrong PCI slot",mode,data[-500:]))
     if f"STORAGE_SECTORS {sectors}".encode() not in data.splitlines():
         raise RuntimeError(("device size mismatch",mode,data[-500:]))
     print("PASS",mode,"detected",sectors,"sectors")

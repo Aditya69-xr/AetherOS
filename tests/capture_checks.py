@@ -13,9 +13,9 @@ def field(value, width=2):
     return len(value).to_bytes(width, "big") + value
 
 
-def hello(random=b"A"*32, key=b"B"*32, suite=0x1301, version=0x304, extra=b"", alpn=b"http/1.1"):
+def hello(random=b"A"*32, key=b"B"*32, suite=0x1301, version=0x304, extra=b"", alpn=b"http/1.1", group=29):
     sni = field(b"\0"+field(name))
-    share = field(pack(">H", 29)+field(key))
+    share = field(pack(">H", group)+field(key))
     extensions = b"".join(pack(">H", kind)+field(data) for kind, data in (
         (0, sni), (16, field(field(alpn, 1))), (43, field(pack(">H", version), 1)), (51, share)))
     body = b"\x03\x03"+random+b"\0"+field(pack(">H", suite))+b"\x01\0"+field(extensions+extra)
@@ -42,7 +42,7 @@ for end in range(len(good)):
     reject(good[:end])
 reject(good, b"other.example")
 reject(good+b"\0")
-for bad in [hello(key=b"B"), hello(random=bytes(32)), hello(suite=0xff),
+for bad in [hello(key=b"B"*97, group=24), hello(key=b"B"), hello(random=bytes(32)), hello(suite=0xff),
             hello(suite=0x2f), hello(alpn=b"h2"), hello(alpn=b""), hello(version=0x303),
             *(hello(extra=pack(">HH", kind, 0)) for kind in (0, 41, 42, 43, 51))]:
     reject(bad)

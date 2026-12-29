@@ -1,4 +1,4 @@
-//! Bounded text extraction only. Decoded text never becomes markup or a URL.
+//! Passive document extraction. Only explicit anchors may propose navigation.
 use super::{Result, String};
 
 fn reference(s: &str) -> Option<(char, usize)> {
@@ -60,7 +60,52 @@ fn tag_end(s: &str) -> Option<usize> {
     None
 }
 
-pub fn extract(mut raw: &str, title: &mut String, text: &mut String) -> Result<()> {
+pub type Links = heapless::Vec<heapless::String<96>, 6>;
+
+// Accept only unambiguous quoted attributes. Do not interpret HTML entities,
+// script handlers or resource hints. Every target is rechecked on Enter.
+fn anchor(mut attrs: &str) -> Option<&str> {
+    let mut href = None;
+    while !attrs.is_empty() {
+        if !attrs.starts_with(|c: char| c.is_ascii_whitespace()) {
+            return None;
+        }
+        attrs = attrs.trim_ascii_start();
+        if attrs.is_empty() {
+            break;
+        }
+        let end = attrs.find(|c: char| c.is_ascii_whitespace() || c == '=')?;
+        let name = &attrs[..end];
+        if name.is_empty()
+            || !name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_:".contains(&b))
+        {
+            return None;
+        }
+        attrs = attrs[end..]
+            .trim_ascii_start()
+            .strip_prefix('=')?
+            .trim_ascii_start();
+        let quote = *attrs.as_bytes().first()?;
+        if !matches!(quote, 34 | 39) {
+            return None;
+        }
+        let (value, rest) = attrs[1..].split_once(char::from(quote))?;
+        if name.eq_ignore_ascii_case("href") && href.replace(value).is_some() {
+            return None;
+        }
+        attrs = rest;
+    }
+    href.filter(|url| super::policy::validate(url).is_some())
+}
+
+pub fn extract(
+    mut raw: &str,
+    title: &mut String,
+    text: &mut String,
+    links: &mut Links,
+) -> Result<()> {
     let mut heading = false;
     let mut candidate = heapless::String::new();
     while !raw.is_empty() && text.len() < 3800 {
@@ -95,6 +140,15 @@ pub fn extract(mut raw: &str, title: &mut String, text: &mut String) -> Result<(
         } else {
             name
         };
+        if !heading && !closing && tag.eq_ignore_ascii_case("a") && !links.is_full() {
+            if let Some(url) = anchor(&raw[tag.len()..end]) {
+                if !links.iter().any(|seen| seen.as_str() == url) {
+                    links
+                        .push(url.try_into().map_err(|_| "LINK")?)
+                        .map_err(|_| "SIZE")?;
+                }
+            }
+        }
         raw = &raw[end + 1..];
         if tag.eq_ignore_ascii_case("title") {
             heading = !closing;
@@ -127,7 +181,7 @@ pub fn extract(mut raw: &str, title: &mut String, text: &mut String) -> Result<(
                 }
             }
         } else if [
-            "p", "br", "div", "li", "tr", "td", "h1", "h2", "h3", "section", "article",
+            "a", "p", "br", "div", "li", "tr", "td", "h1", "h2", "h3", "section", "article",
         ]
         .iter()
         .any(|s| tag.eq_ignore_ascii_case(s))

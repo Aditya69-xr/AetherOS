@@ -175,7 +175,7 @@ fn strict_framing() {
     assert!(body(data.replace("200", "302").as_bytes(), "text/html").is_err());
 }
 #[test]
-fn text_and_video_never_supply_links() {
+fn text_and_video_cannot_inject_link_fields() {
     let mut output = [0; 4096];
     let docs = [
         message(
@@ -232,4 +232,51 @@ fn passive_markup_and_entities_are_bounded() {
     let body = "&#x41;".repeat(5000);
     let page = gx_parser::render(body.as_bytes(), "example.org", false).unwrap();
     assert_eq!(page.split('|').next_back().unwrap().len(), 3800);
+}
+
+#[test]
+fn links_require_explicit_safe_targets() {
+    let html = r#"<a title="a > b" HREF = 'https://example.org/test'>Test</a>
+       <a href="https://example.org/test">Repeat</a><a href="https://example.com/">Next</a>"#;
+    let page = gx_parser::render(html.as_bytes(), "example.com", false).unwrap();
+    assert_eq!(
+        page.as_str(),
+        "TLSv1.3|example.com|Test Repeat Next|https://example.org/test|https://example.com/"
+    );
+    for markup in [
+        "<a href='https://example.org/a' href='https://example.org/b'>",
+        "<a title=\"href='https://example.org/'\">",
+        "<a href='http://example.org'>",
+        "<a href='https://127.0.0.1/'>",
+        "<a href='https://example.org/../secret'>",
+        "<a href='javascript:foo'>",
+        "<a href='https://user@example.org/'>",
+        "<a href='//example.org'>",
+        "<a href='https://example.org/|bad'>",
+        "<a href='https://example.org/?track=1'>",
+        "<script><a href='https://example.org'></script>",
+        "<!-- <a href='https://example.org'> -->",
+        "<img src='https://example.org'>",
+        "&lt;a href='https://example.org'&gt;",
+    ] {
+        let body = format!("visible{markup}");
+        let page = gx_parser::render(body.as_bytes(), "example.com", false).unwrap();
+        assert_eq!(page.matches('|').count(), 2, "{markup}");
+    }
+    let mut input = String::new();
+    for i in 0..10 {
+        input.push_str(&format!("<a href='https://example.org/{i}'>link</a>"));
+    }
+    let page = gx_parser::render(input.as_bytes(), "example.com", false).unwrap();
+    assert_eq!(page.matches('|').count(), 8);
+    for n in 0..html.len() {
+        if let Ok(part) = gx_parser::render(&html.as_bytes()[..n], "example.com", false) {
+            for url in part.split('|').skip(3) {
+                assert!(matches!(
+                    url,
+                    "https://example.org/test" | "https://example.com/"
+                ));
+            }
+        }
+    }
 }

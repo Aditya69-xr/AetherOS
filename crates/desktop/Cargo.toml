@@ -10,3 +10,6 @@ aether-memory = { path = "../memory" }
 
 [build-dependencies]
 fontdue = { version = "=0.9.3", default-features = false, features = ["std"] }
+
+[dev-dependencies]
+gx-parser = { path = "../gx-parser" }

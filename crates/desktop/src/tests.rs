@@ -813,3 +813,44 @@ fn isolated_apps_request_switches_without_opening_foreign_windows() {
     web.resume_app(WEB);
     assert!(web.browser.is_some());
 }
+
+#[test]
+fn native_html_navigation_requires_confirmation() {
+    use Key::*;
+    let mut d = Desktop::new(1280, 720, Stats::default());
+    d.enable_reader("Cloudflare");
+    d.key(Ctrl(b'l'));
+    type_ascii(&mut d, "example.org");
+    d.key_with_router(Enter, |_| Some(5));
+    let (first, _) = d.take_request().unwrap();
+    let html = r#"<title>Lab</title><p>See <a href="https://example.com/guide">Guide</a></p>
+        <img src="https://example.com/auto"><a href="http://example.com">Unsafe</a>
+        <a href="https://example.org/news">News</a>"#;
+    let mut wire = b"\x02\x0bexample.org".to_vec();
+    wire.extend_from_slice(
+        format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\n\r\n{html}",
+            html.len()
+        )
+        .as_bytes(),
+    );
+    let mut out = [0; 4096];
+    let n = gx_parser::parse(&wire, &mut out).unwrap();
+    assert_eq!(aether_memory::document::document_kind(&out[..n]), 1);
+    d.receive_page(first, core::str::from_utf8(&out[..n]).unwrap());
+    assert!(d.take_request().is_none());
+    d.key(Text(b'1'));
+    assert!(d.take_request().is_none());
+    d.key(Esc);
+    assert!(d.take_request().is_none());
+    d.key(Text(b'2'));
+    assert!(d.take_request().is_none());
+    d.key_with_router(Enter, |url| {
+        assert_eq!(url, "https://example.org/news");
+        Some(5)
+    });
+    let (next, url) = d.take_request().unwrap();
+    assert_ne!(first, next);
+    assert_eq!(url, "https://example.org/news");
+    assert!(d.take_request().is_none());
+}

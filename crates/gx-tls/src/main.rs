@@ -79,7 +79,17 @@ fn public_roots() -> RootCertStore {
     RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned())
 }
 fn provider() -> Arc<rustls::crypto::CryptoProvider> {
-    Arc::new(rustls::crypto::ring::default_provider())
+    let mut provider = rustls::crypto::ring::default_provider();
+    // Keep the provider's complete group set. Prefer the X25519 share to
+    // avoid an extra round trip with the tested resolvers and origins.
+    if let Some(index) = provider
+        .kx_groups
+        .iter()
+        .position(|g| g.name() == rustls::NamedGroup::X25519)
+    {
+        provider.kx_groups[..=index].rotate_right(1);
+    }
+    Arc::new(provider)
 }
 fn run(args: &[u8], io: Channel) -> Result<(), usize> {
     let epoch = u64::from_le_bytes(args[..8].try_into().unwrap());

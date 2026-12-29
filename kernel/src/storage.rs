@@ -1,4 +1,4 @@
-//! Read-only boot probe except in the dedicated journal lab. QEMU slot 5 or VirtualBox slot 13, 512-byte sectors.
+//! Read-only boot probe except in the dedicated journal lab. Approved virtual PCI controllers, 512-byte sectors.
 //! All command and data pages remain reserved even on a timeout.
 use super::{memory::Memory, Serial};
 use bootloader_api::info::MemoryRegionKind;
@@ -29,24 +29,52 @@ const LAB_SECTORS: u32 = if cfg!(feature = "journal-lab") {
     4224
 };
 const DATA: usize = 4 * 4096;
-fn pci(reg: u32) -> u32 {
-    let slot = if cfg!(feature = "internet") { 13 } else { 5 };
-    // SAFETY: fixed bus 0 function 0 on the single-core virtual test platform.
+fn config(slot: u32, reg: u32) -> u32 {
+    // SAFETY: bus 0 function 0 on the single-core virtual test platform.
     unsafe {
         Port::new(0xcf8).write(0x80000000u32 | (slot << 11) | reg);
         Port::new(0xcfc).read()
     }
 }
-pub fn present() -> bool {
-    // Native IDE profiles have no SATA controller. They never touch ATA ports.
-    !cfg!(feature = "internet") || pci(0) != u32::MAX
+// Only bus zero, function zero, and explicitly supported virtual controllers.
+// Do not attempt a controller reset if the boot device is ambiguous.
+pub fn discover() -> Result<Option<u32>> {
+    let mut selected = None;
+    for slot in 0..32 {
+        let id = config(slot, 0);
+        if id == u32::MAX {
+            continue;
+        }
+        let class = config(slot, 8) >> 8;
+        if !matches!(class, 0x010601 | 0x010802) {
+            continue;
+        }
+        let known = if cfg!(feature = "internet") {
+            (id, class) == (0x28298086, 0x010601)
+        } else {
+            matches!((id, class), (0x29228086, 0x010601) | (0x00101b36, 0x010802))
+        };
+        if !known || (cfg!(feature = "journal-lab") && slot != 5) {
+            return Err("unsupported storage");
+        }
+        if selected.replace(slot).is_some() {
+            return Err("ambiguous storage");
+        }
+    }
+    if selected.is_none() && !cfg!(feature = "internet") {
+        return Err("storage missing");
+    }
+    Ok(selected)
 }
 pub fn probe(
+    slot: u32,
     a: Arena,
     m: &mut Memory,
     offset: u64,
     regions: &[bootloader_api::info::MemoryRegion],
 ) -> Result<&'static str> {
+    let pci = |reg| config(slot, reg);
+    let _ = writeln!(Serial, "STORAGE_SLOT {slot}");
     let _ = writeln!(
         Serial,
         "STORAGE_PCI {:x} {:x} {:x} {:x}",

@@ -106,6 +106,17 @@ try:
             if i!=2:
                 control("keyboardputscancode","38","22","a2","b8")
         print("PASS tab close, Escape and privacy during resolver handshake",flush=True)
+        control("keyboardputscancode","1d","26","a6","9d")
+        control("keyboardputstring","example.org")
+        control("keyboardputscancode","1c","9c")
+        wait(b"LAB_RESPONSE_HELD")
+        control("keyboardputscancode","01","81")
+        wait(b"LAB_REQUEST_CANCELLED",4)
+        data=log.read_bytes()
+        if (data.count(b"TLS_REAP_OK")!=5 or data.count(b"TCP_REAP_OK")!=5
+                or data.count(b"DOH_OK")!=1 or b"NATIVE_HTTPS_OK" in data):
+            raise RuntimeError("cancelled response published or leaked workers")
+        print("PASS response discarded after TLS decryption",flush=True)
     for index,(address,shot) in enumerate([("example.com","example"),("yt jNQXAC9IVRw","youtube")]):
         control("keyboardputscancode","1d","26","a6","9d")
         control("keyboardputstring",address)
@@ -119,6 +130,12 @@ try:
         wait(b"NATIVE_HTTPS_OK",index+1)
         time.sleep(.6)
         control("screenshotpng",out/(shot+".png"))
+        if index==0 and uefi:
+            control("keyboardputscancode","02","82")
+            control("screenshotpng",out/"link.png")
+            if log.read_bytes().count(b"NATIVE_HTTPS_OK")!=1:
+                raise RuntimeError("link activated without Enter")
+            control("keyboardputscancode","01","81")
     if not expired:
         control("keyboardputscancode","1d","17","97","9d")
         control("screenshotpng",out/"inspect.png")
@@ -266,7 +283,7 @@ capture=runpy.run_path(str(root/"tests/native_capture.py"))
 capture["verify_diagnostics"](log.read_bytes())
 capture["verify"](trace.read_bytes(),expired,google,cancel)
 events=log.read_bytes().splitlines()
-expected=1 if expired else 7 if cancel else 4
+expected=1 if expired else 9 if cancel else 4
 if events.count(b"TLS_REAP_OK")!=expected or b"TLS_FRAME_DELTA" in events:
     raise RuntimeError("Incorrect TLS process lifetime or leaked frames")
 if events.count(b"TCP_REAP_OK")!=expected or b"TCP_FRAME_DELTA" in events:

@@ -186,8 +186,20 @@ impl Reader {
             }
             return Ok(None);
         }
+        #[cfg(feature = "cancel-lab")]
+        if ex.paused {
+            return Ok(None);
+        }
         if ex.socket.poll(&mut self.dev, now)? {
             let end = ex.tls.poll(&mut ex.socket, &mut self.dev, broker)?;
+            // Exercise revocation with authenticated plaintext already in RAM.
+            // The release build never delays the parser.
+            #[cfg(feature = "cancel-lab")]
+            if self.held == 3 && !ex.lookup && !ex.tls.response.is_empty() {
+                ex.paused = true;
+                let _ = Serial.write_str("LAB_RESPONSE_HELD\n");
+                return Ok(None);
+            }
             if ex.last != ex.tls.response.len() {
                 ex.last = ex.tls.response.len();
                 let mode = if ex.lookup && self.google {
