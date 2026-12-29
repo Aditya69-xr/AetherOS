@@ -1,0 +1,6 @@
+HTTP/1.1 200 OK
+Content-Type: text/html; charset=utf-8
+Content-Security-Policy: default-src 'none'; script-src 'nonce-abcdefghijklmnopqrstuvwx'
+Content-Length: 148
+
+<!doctype html><html><body><script nonce="abcdefghijklmnopqrstuvwx">var nums=[6,7];document.body.textContent=nums[0]*nums[1];</script></body></html>

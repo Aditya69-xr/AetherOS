@@ -280,3 +280,105 @@ fn links_require_explicit_safe_targets() {
         }
     }
 }
+
+#[test]
+fn script_document_requires_exact_policy_and_complete_frame() {
+    let fixture = include_str!("script.http");
+    let frame = |http: &str| [&b"\x08\x0bexample.org"[..], http.as_bytes()].concat();
+    let mut out = [0; 4096];
+    let full = frame(fixture);
+    let n = parse(&full, &mut out).unwrap();
+    assert_eq!(
+        &out[..n],
+        b"var nums=[6,7];document.body.textContent=nums[0]*nums[1];"
+    );
+    for i in 13..full.len() {
+        assert_eq!(parse(&full[..i], &mut out), Ok(0));
+    }
+    for changed in [
+        fixture.replacen("nonce-abc", "nonce-xyz", 1),
+        fixture.replace("nonce=\"abc", "nonce=\"xyz"),
+        fixture.replace(
+            "Content-Security-Policy",
+            "Content-Security-Policy-Report-Only",
+        ),
+        fixture.replace(
+            "Content-Length",
+            "Content-Security-Policy: script-src 'none'\r\nContent-Length",
+        ),
+        fixture.replace("text/html", "text/plain"),
+        fixture.replace("utf-8", "utf-7"),
+        fixture.replace("nums[0]", "<script"),
+        fixture.replace("var nums", "var\nnums"),
+        fixture.replace("\r\n", "\n"),
+        fixture.replace("default-src 'none'", "default-src *"),
+        fixture.replace("nonce=\"", "src  =\""),
+        format!("{fixture}x"),
+    ] {
+        assert!(parse(&frame(&changed), &mut out).is_err(), "{changed}");
+    }
+    // Every one-bit change in the HTTP response must either stay within
+    // the script grammar, be incomplete, or fail. Never return HTML as code.
+    let mut changed = full.clone();
+    for i in 13..full.len() {
+        for bit in 0..8 {
+            changed[i] ^= 1 << bit;
+            if let Ok(len @ 1..) = parse(&changed, &mut out) {
+                assert_eq!(len, n);
+                assert!(out[..len]
+                    .iter()
+                    .all(|b| (32..=126).contains(b) && *b != b'<'));
+                let start = full.len() - b"</script></body></html>".len() - n;
+                assert_eq!(&out[..len], &changed[start..start + n]);
+            }
+            changed[i] = full[i];
+        }
+    }
+    for len in [0, 1, 1024, 1025] {
+        let script = "x".repeat(len);
+        let html = fixture.split_once("\r\n\r\n").unwrap().1;
+        let (prefix, tail) = html.split_once("var nums").unwrap();
+        let body = format!("{prefix}{script}</script></body></html>");
+        assert!(tail.ends_with("</script></body></html>"));
+        let headers = fixture.split_once("Content-Length:").unwrap().0;
+        let text = format!("{headers}Content-Length: {}\r\n\r\n{body}", body.len());
+        let res = parse(&frame(&text), &mut out);
+        if (1..=1024).contains(&len) {
+            assert_eq!(res, Ok(len));
+        } else {
+            assert!(res.is_err());
+        }
+    }
+    let mut inert = full;
+    inert[0] = 2;
+    assert!(parse(&inert, &mut out).is_err());
+}
+
+#[test]
+fn strict_http_line_endings_and_header_bound() {
+    let data = b"HTTP/1.1 200 OK\r\nContent-Length: 1\r\nContent-Type: text/plain\r\n\r\nx";
+    for (i, byte) in data.iter().enumerate() {
+        if *byte == b'\r' {
+            let mut broken = data.to_vec();
+            broken.remove(i);
+            assert!(body(&broken, "text/html").is_err());
+        }
+    }
+    let mut large = b"HTTP/1.1 200 OK\r\nX: ".to_vec();
+    large.resize(12288, b'x');
+    assert!(body(&large, "text/html").is_err());
+}
+
+#[test]
+fn verification_time_is_current_and_bounded() {
+    let mut clock = http::ClockGuard::default();
+    let midnight = 2027010100000;
+    let start = clock.check(Some(midnight), 0).unwrap();
+    assert_eq!(
+        clock.exchange_time(Some(midnight + 6), 600, start),
+        Some(start + 6)
+    );
+    assert_eq!(clock.exchange_time(None, 610, start), None);
+    assert_eq!(clock.exchange_time(Some(midnight + 5), 620, start), None);
+    assert_eq!(clock.exchange_time(Some(midnight + 21), 625, start), None);
+}

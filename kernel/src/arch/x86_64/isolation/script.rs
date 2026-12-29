@@ -1,4 +1,4 @@
-//! One local expression, one address space. No networking or service IPC.
+//! One script, one address space. No networking or service IPC.
 use super::{run_worker, Exit, Memory};
 use core::fmt::Write;
 use zeroize::Zeroizing;
@@ -10,11 +10,23 @@ pub(super) fn evaluate(
     source: &str,
     output: &mut [u8; 4096],
 ) -> Option<usize> {
-    if !(1..=96).contains(&source.len()) || !source.bytes().all(|b| (32..=126).contains(&b)) {
+    run(memory, offset, selectors, source, output, false)
+}
+
+fn run(
+    memory: &mut Memory,
+    offset: u64,
+    selectors: (u16, u16),
+    source: &str,
+    output: &mut [u8; 4096],
+    page: bool,
+) -> Option<usize> {
+    let limit = if page { 1024 } else { 96 };
+    if !(1..=limit).contains(&source.len()) || !source.bytes().all(|b| (32..=126).contains(&b)) {
         return None;
     }
-    let mut input = Zeroizing::new([0u8; 106]);
-    input[..10].copy_from_slice(b"AETHERJS01");
+    let mut input = Zeroizing::new([0u8; 1034]);
+    input[..10].copy_from_slice(if page { b"AETHERJS02" } else { b"AETHERJS01" });
     input[10..10 + source.len()].copy_from_slice(source.as_bytes());
     let free = memory.free();
     let exit = run_worker(
@@ -67,6 +79,30 @@ pub(super) fn check(
             return Err("JS contract");
         }
     }
+    for (src, expected) in [
+        ("document.body.textContent=6*7", Some("42")),
+        ("document.body.textContent=typeof fetch", Some("undefined")),
+        ("document.body.textContent='x|https://example.org'", None),
+        ("while(true){}", None),
+        ("document.body.textContent=123+333", Some("456")),
+    ] {
+        let mut buf = Zeroizing::new([0; 4096]);
+        if page_text(memory, offset, selectors, src, &mut buf) != expected {
+            return Err("page script contract");
+        }
+    }
     let _ = writeln!(crate::Serial, "JS_ISOLATION_OK");
     Ok(())
+}
+
+pub(super) fn page_text<'a>(
+    memory: &mut Memory,
+    offset: u64,
+    selectors: (u16, u16),
+    source: &str,
+    out: &'a mut [u8; 4096],
+) -> Option<&'a str> {
+    let n = run(memory, offset, selectors, source, out, true)?;
+    let text = core::str::from_utf8(&out[..n]).ok()?;
+    (!text.trim().is_empty() && !text.contains('|')).then_some(text)
 }

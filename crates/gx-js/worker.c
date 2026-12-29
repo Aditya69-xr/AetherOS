@@ -18,13 +18,24 @@ static int interrupt(JSContext *ctx, void *opaque) {
 }
 __attribute__((section(".text._start"),noreturn))
 void _start(const uint8_t *record, size_t size) {
-    if (size <= 10 || size > 106 || memcmp(record,"AETHERJS01",10)) finish(0);
+    if (size <= 10 || size > 1034) finish(0);
+    int page = !memcmp(record,"AETHERJS02",10);
+    if (!page && (size > 106 || memcmp(record,"AETHERJS01",10))) finish(0);
     uint8_t *out = (uint8_t *)((uintptr_t)record - 4096);
     JSContext *ctx = JS_NewContext(heap, sizeof(heap), &js_stdlib);
     if (!ctx) finish(0);
     JS_SetInterruptHandler(ctx, interrupt);
-    JSValue val = JS_Eval(ctx,(const char *)record+10,size-10,"local",JS_EVAL_RETVAL);
+    // Separate evaluations keep site source out of the bootstrap and readback.
+    static const char init[] = "var document={body:{textContent:''}};";
+    static const char readback[] = "document.body.textContent";
+    if (page && JS_IsException(JS_Eval(ctx,init,sizeof(init)-1,"init",0))) finish(0);
+    JSValue val = JS_Eval(ctx,(const char *)record+10,size-10,
+                          page ? "page" : "local",JS_EVAL_RETVAL);
     if (JS_IsException(val)) finish(0);
+    if (page) {
+        val = JS_Eval(ctx,readback,sizeof(readback)-1,"result",JS_EVAL_RETVAL);
+        if (JS_IsException(val)) finish(0);
+    }
     JSCStringBuf buf;
     size_t len;
     const char *s = JS_ToCStringLen(ctx,&len,val,&buf);

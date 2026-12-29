@@ -11,6 +11,8 @@ pub struct Session {
     pending: Option<Event>,
     ack: Option<usize>,
     sent: usize,
+    start: u64,
+    clock_read: bool,
     pub response: Vec<u8>,
 }
 impl Session {
@@ -19,12 +21,11 @@ impl Session {
         matches!(self.pending, Some(Event::Read(_))) && self.response.is_empty()
     }
     pub fn new(url: &str, mode: u8, time: u64) -> Result<Self> {
-        let len = 9 + url.len();
+        let len = 1 + url.len();
         if url.len() > 96 || mode > 2 {
             return Err("LIMIT");
         }
         let mut args = Zeroizing::new(Vec::with_capacity(len));
-        args.extend_from_slice(&time.to_le_bytes());
         args.push(mode);
         args.extend_from_slice(url.as_bytes());
         Ok(Self {
@@ -33,6 +34,8 @@ impl Session {
             pending: None,
             ack: None,
             sent: 0,
+            start: time,
+            clock_read: false,
             response: Vec::with_capacity(32600),
         })
     }
@@ -46,7 +49,13 @@ impl Session {
             let _ = super::Serial.write_str(status);
         }
     }
-    pub fn poll(&mut self, s: &mut Socket, dev: &mut Nic, broker: &mut Broker<'_>) -> Result<bool> {
+    pub fn poll(
+        &mut self,
+        s: &mut Socket,
+        dev: &mut Nic,
+        broker: &mut Broker<'_>,
+        clock: &mut super::http::ClockGuard,
+    ) -> Result<bool> {
         if self.worker.is_none() {
             self.worker = Some(Process::spawn(
                 broker.memory,
@@ -83,7 +92,21 @@ impl Session {
                     self.sent = 0;
                     self.ack = Some(n);
                 }
+                Event::Clock => {
+                    let utc = clock
+                        .exchange_time(
+                            crate::arch::x86_64::rtc::read(),
+                            super::devices::ticks(),
+                            self.start,
+                        )
+                        .ok_or("CLOCK")?;
+                    self.clock_read = true;
+                    self.ack = Some(utc as usize);
+                }
                 Event::Plain(n) => {
+                    if !self.clock_read {
+                        return Err("TLS_CLOCK");
+                    }
                     if self.response.len() + n > 32600 {
                         return Err("LIMIT");
                     }

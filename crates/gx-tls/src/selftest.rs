@@ -105,12 +105,11 @@ fn entropy_failure() -> bool {
     }
     let mut provider = (*super::provider()).clone();
     provider.secure_random = &Unavailable;
-    let config =
-        ClientConfig::builder_with_details(Arc::new(provider), Arc::new(super::Clock(1767225600)))
-            .with_protocol_versions(&[&rustls::version::TLS13])
-            .unwrap()
-            .with_root_certificates(super::public_roots())
-            .with_no_client_auth();
+    let config = ClientConfig::builder_with_details(Arc::new(provider), Arc::new(super::Clock))
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .unwrap()
+        .with_root_certificates(super::public_roots())
+        .with_no_client_auth();
     matches!(
         UnbufferedClientConnection::new(Arc::new(config), "verify.invalid".try_into().unwrap()),
         Err(rustls::Error::FailedToGetRandomBytes)

@@ -35,6 +35,10 @@ pub struct ClockGuard {
     last: (u64, u64),
 }
 impl ClockGuard {
+    pub fn exchange_time(&mut self, rtc: Option<u64>, ticks: u64, start: u64) -> Option<u64> {
+        let now = self.check(rtc, ticks)?;
+        within_exchange(start, now).then_some(now)
+    }
     pub fn check(&mut self, rtc: Option<u64>, ticks: u64) -> Option<u64> {
         let now = epoch(rtc?)?;
         let (utc, start) = self.anchor.unwrap_or((now, ticks));

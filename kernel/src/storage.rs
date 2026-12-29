@@ -382,6 +382,7 @@ fn verify(a: &Arena, sectors: u32, mut submit: impl FnMut(u32) -> Result<()>) ->
         ]
         || table[16..32] == [0; 16]
         || table[16..32] == guid
+        || table[48..56] != [0; 8]
         || table[32..40] != (esp as u64).to_le_bytes()
         || table[40..48] != ((esp + count - 1) as u64).to_le_bytes()
         || !valid_tail(&table[128..])

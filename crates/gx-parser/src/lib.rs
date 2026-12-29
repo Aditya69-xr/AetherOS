@@ -1,6 +1,7 @@
 #![no_std]
 mod passive;
 mod policy;
+mod script;
 use core::fmt::Write;
 use serde::Deserialize;
 type Result<T> = core::result::Result<T, &'static str>;
@@ -12,11 +13,20 @@ pub fn body(data: &[u8], mime: &str) -> Result<Option<(Vec, bool)>> {
     let mut headers = [httparse::EMPTY_HEADER; 64];
     let mut r = httparse::Response::new(&mut headers);
     let off = match r.parse(data).map_err(|_| "HEADER")? {
+        httparse::Status::Partial if data.len() >= 12288 => return Err("HEADER"),
         httparse::Status::Partial => return Ok(None),
         httparse::Status::Complete(n) => n,
     };
     if off > 12288 || r.code != Some(200) || r.version != Some(1) {
         return Err("STATUS");
+    }
+    // Disallow bare line terminators even when the HTTP library accepts them.
+    if data[..off].iter().enumerate().any(|(i, &b)| match b {
+        b'\n' => i == 0 || data[i - 1] != b'\r',
+        b'\r' => data.get(i + 1) != Some(&b'\n'),
+        _ => false,
+    }) {
+        return Err("HEADER");
     }
     let (mut len, mut chunked, mut typed) = (None, false, false);
     let mut plain = false;
@@ -282,13 +292,18 @@ pub fn parse(input: &[u8], out: &mut [u8; 4096]) -> Result<usize> {
     }
     let mime = match mode {
         0 | 1 => "application/dns-json",
-        2 => "text/html",
+        2 | 8 => "text/html",
         3..=5 => "application/json",
         _ => return Err("MODE"),
     };
     let Some((data, plain)) = body(raw, mime)? else {
         return Ok(0);
     };
+    if mode == 8 {
+        let source = script::extract(raw, &data)?;
+        out[..source.len()].copy_from_slice(source);
+        return Ok(source.len());
+    }
     if !matches!(mode, 2 | 3) {
         out[..4].copy_from_slice(&resolve(&data, host)?);
         return Ok(4);

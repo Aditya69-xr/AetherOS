@@ -169,7 +169,7 @@ impl Task {
                 _ if aether_memory::ui::app_service(self.pid, ctx.ax) => Some(Exit::Service),
                 15 if self.pid == 20 => Some(Exit::Service),
                 12..=14 if self.pid == 19 => Some(Exit::Service),
-                9..=11 if self.pid == 18 => Some(Exit::Service),
+                9..=11 | 21 if self.pid == 18 => Some(Exit::Service),
                 3..=8 if matches!(self.pid, 9 | 10) => Some(Exit::Service),
                 _ => Some(Exit::Denied),
             },
@@ -263,7 +263,18 @@ pub fn parse_web(
     else {
         return None;
     };
-    Some(code as usize - 1)
+    let n = code as usize - 1;
+    if input.first() != Some(&8) || n == 0 {
+        return Some(n);
+    }
+    let source = core::str::from_utf8(&out[..n]).ok()?;
+    let mut result = zeroize::Zeroizing::new([0; 4096]);
+    let text = script::page_text(memory, offset, selectors, source, &mut result)?;
+    const LABEL: &[u8] = b"TLSv1.3|Website JavaScript|";
+    out.fill(0);
+    out[..LABEL.len()].copy_from_slice(LABEL);
+    out[LABEL.len()..LABEL.len() + text.len()].copy_from_slice(text.as_bytes());
+    Some(LABEL.len() + text.len())
 }
 
 fn isolated(
@@ -465,6 +476,25 @@ pub(super) fn check(
         // Exercise the actual parser, including the separate output page,
         // before allowing public traffic. check() verifies frame recovery.
         let mut output = [0xa5; 4096];
+        let mut frame = alloc::vec::Vec::from(&b"\x08\x0bexample.org"[..]);
+        frame.extend_from_slice(include_bytes!(
+            "../../../../crates/gx-parser/tests/script.http"
+        ));
+        let wanted = b"TLSv1.3|Website JavaScript|42";
+        if parse_web(memory, offset, selectors, &frame, &mut output) != Some(wanted.len())
+            || &output[..wanted.len()] != wanted
+            || !document(
+                memory,
+                offset,
+                selectors,
+                core::str::from_utf8(wanted).unwrap(),
+                false,
+            )
+        {
+            return Err("page script integration");
+        }
+        use core::fmt::Write;
+        let _ = writeln!(crate::Serial, "PAGE_SCRIPT_OK");
         let good=b"\x02\x0bexample.comHTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\n\r\nOK";
         let expected = b"TLSv1.3|example.com|OK";
         if parse_web(

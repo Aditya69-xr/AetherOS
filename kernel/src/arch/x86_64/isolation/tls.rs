@@ -8,6 +8,7 @@ pub enum Event {
     Read(usize),
     Send(usize),
     Plain(usize),
+    Clock,
     Closed,
     Yield,
 }
@@ -37,6 +38,7 @@ impl Process {
         match without_interrupts(|| self.task.step())? {
             None => Ok(Event::Yield),
             Some(Exit::Service) => match (self.task.context.ax, self.task.context.di) {
+                (21, 0) => Ok(Event::Clock),
                 (9, n @ 1..=4096) => Ok(Event::Read(n as usize)),
                 (10, n @ 1..=4096) => Ok(Event::Send(n as usize)),
                 (11, n @ 1..=4096) => Ok(Event::Plain(n as usize)),

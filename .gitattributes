@@ -8,3 +8,4 @@ system/*.txt text eol=lf
 vendor/mquickjs/** -text
 crates/gx-js/*.h -text
 scripts/mquickjs.sha256 text eol=lf
+crates/gx-parser/tests/script.http -text

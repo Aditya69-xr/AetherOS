@@ -8,7 +8,9 @@ on the default VirtualBox NAT network and a CPU exposing RDRAND.
 
 Press Ctrl + L, type example.com and press Enter for an HTTPS text page.
 For a local calculation, press Ctrl + L, type js 6*7 and press Enter.
-Each run starts fresh. Websites cannot run scripts in this preview.
+Each run starts fresh. Ordinary pages remain passive. Opening a site's
+/aether-js.html path can run one restricted inline script if its CSP and
+document match the test profile. Only visit trusted development pages.
 Try yt jNQXAC9IVRw to request a YouTube title and channel. YouTube playback is unavailable.
 In Gxsink, Ctrl + M plays Dusk Orbit, a silent local VP8 sample. Press
 Space or click to pause, resume or replay. Esc returns to your page.

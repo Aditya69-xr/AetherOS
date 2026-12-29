@@ -15,10 +15,14 @@ use zeroize::{Zeroize, Zeroizing};
 static ALLOC: linked_list_allocator::LockedHeap = linked_list_allocator::LockedHeap::empty();
 static mut HEAP: [u8; 1024 * 1024] = [0; 1024 * 1024];
 #[derive(Debug)]
-struct Clock(u64);
+struct Clock;
 impl TimeProvider for Clock {
     fn current_time(&self) -> Option<UnixTime> {
-        Some(UnixTime::since_unix_epoch(Duration::from_secs(self.0)))
+        // Obtain time at verification, including after a delayed handshake.
+        let now: usize;
+        // SAFETY: the TLS-only operation accepts no pointers or payloads.
+        unsafe { core::arch::asm!("int 0x80", inout("rax") 21usize=>now, in("rdi") 0usize) }
+        (now != 0).then(|| UnixTime::since_unix_epoch(Duration::from_secs(now as u64)))
     }
 }
 fn exit(code: usize) -> ! {
@@ -92,10 +96,9 @@ fn provider() -> Arc<rustls::crypto::CryptoProvider> {
     Arc::new(provider)
 }
 fn run(args: &[u8], io: Channel) -> Result<(), usize> {
-    let epoch = u64::from_le_bytes(args[..8].try_into().unwrap());
-    let url = core::str::from_utf8(&args[9..]).map_err(|_| 3usize)?;
+    let url = core::str::from_utf8(&args[1..]).map_err(|_| 3usize)?;
     let site = request::Site::parse(url).ok_or(3usize)?;
-    let endpoint = match args[8] {
+    let endpoint = match args[0] {
         0 => site,
         1 => site.dns(false),
         2 => site.dns(true),
@@ -104,7 +107,7 @@ fn run(args: &[u8], io: Channel) -> Result<(), usize> {
     let request = Zeroizing::new(endpoint.request());
     let host = endpoint.host;
     let trust = public_roots();
-    let mut config = ClientConfig::builder_with_details(provider(), Arc::new(Clock(epoch)))
+    let mut config = ClientConfig::builder_with_details(provider(), Arc::new(Clock))
         .with_protocol_versions(&[&rustls::version::TLS13])
         .map_err(|_| 3usize)?
         .with_root_certificates(trust)
@@ -200,7 +203,7 @@ _start:
 );
 #[no_mangle]
 pub extern "C" fn tls_main(ptr: usize, len: usize) -> ! {
-    if !(10..=4096).contains(&len) {
+    if !(2..=97).contains(&len) {
         exit(3)
     }
     // SAFETY: one entry per address space. The loader maps BSS as private RW/NX,

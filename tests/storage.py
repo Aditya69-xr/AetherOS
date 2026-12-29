@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 import time
 import sys
-if set(sys.argv[1:]).difference(('--large', '--audio', '--bad-fat', '--bad-mirror', '--moved', '--ambiguous', '--hybrid')):
+if set(sys.argv[1:]).difference(('--large', '--audio', '--bad-fat', '--bad-mirror', '--moved', '--ambiguous', '--hybrid', '--attributes')):
     raise SystemExit("Unknown storage test option")
 import struct
 from zlib import crc32
@@ -16,7 +16,10 @@ sectors=1 << 30 if large else 4224
 negative="--bad-mirror" in sys.argv
 bad_fat="--bad-fat" in sys.argv
 hybrid="--hybrid" in sys.argv
-if sum((negative,bad_fat,hybrid))>1:
+attributes="--attributes" in sys.argv
+if attributes and large:
+    raise ValueError("attributes test uses the standard layout")
+if sum((negative,bad_fat,hybrid,attributes))>1:
     raise ValueError("select a single corruption test")
 
 root=Path(__file__).resolve().parents[1]
@@ -75,7 +78,7 @@ def large_fixture(disk, payload):
 
 slot = 11 if "--moved" in sys.argv else 5
 ambiguous = "--ambiguous" in sys.argv
-if ambiguous and (negative or bad_fat or hybrid):
+if ambiguous and (negative or bad_fat or hybrid or attributes):
     raise ValueError("select a single negative test")
 for mode,devices in [
     ("AHCI",["-device",f"ich9-ahci,id=ssd,addr={slot:02x}.0","-device","ide-hd,drive=test,bus=ssd.0"]),
@@ -86,6 +89,20 @@ for mode,devices in [
     log=folder/(mode+".log")
     disk=folder/(mode+".img")
     payload=bytearray(image)
+    if attributes:
+        # Matching mirrors and fresh CRCs must not mask an unsupported attribute.
+        for header,table in [(512,1024),(len(payload)-512,len(payload)-33*512)]:
+            payload[table+48]=1
+            struct.pack_into("<I",payload,header+88,crc32(payload[table:table+16384]))
+            struct.pack_into("<I",payload,header+16,0)
+            struct.pack_into("<I",payload,header+16,crc32(payload[header:header+92]))
+        try:
+            check(payload,kernel,lab=True)
+        except ValueError as e:
+            if str(e)!="EFI partition":
+                raise
+        else:
+            raise RuntimeError("host accepted partition attributes")
     if hybrid:
         # Stray metadata in a second MBR record. GPT remains valid.
         payload[462+1]=1
@@ -143,6 +160,11 @@ for mode,devices in [
     if f"STORAGE_SECTORS {sectors}".encode() not in data.splitlines():
         raise RuntimeError(("device size mismatch",mode,data[-500:]))
     print("PASS",mode,"detected",sectors,"sectors")
+    if attributes:
+        if b"AETHER_FAIL EFI partition" not in data or b"FAT_EFI_OK" in data or b"AETHER_READY" in data:
+            raise RuntimeError(("ignored unsupported partition flags",mode,data[-420:]))
+        print("PASS",mode,"rejected partition flags with valid mirrored checksums")
+        continue
     if hybrid:
         if b"AETHER_FAIL protective MBR" not in data or b"AETHER_READY" in data or b"FAT_EFI_OK" in data:
             raise RuntimeError(("ignored extra MBR entry",mode,data[-420:]))

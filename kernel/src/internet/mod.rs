@@ -41,7 +41,7 @@ impl Broker<'_> {
     fn parse(&mut self, data: &[u8], out: &mut [u8; 4096]) -> Option<usize> {
         use crate::arch::x86_64::isolation;
         let n = isolation::parse_web(self.memory, self.offset, self.selectors, data, out)?;
-        if matches!(data[0], 2 | 3) && n != 0 {
+        if matches!(data[0], 2 | 3 | 8) && n != 0 {
             let text = core::str::from_utf8(&out[..n]).ok()?;
             if !isolation::document(self.memory, self.offset, self.selectors, text, false) {
                 return None;
@@ -164,7 +164,7 @@ impl Reader {
         if now >= ex.deadline {
             return Err("TIMEOUT");
         }
-        // Also bound the validity of the TLS worker's fixed time while a
+        // Also bound the validity of the TLS session while a
         // connection is in progress, including a VM resume after suspension.
         if now >= ex.check_after {
             let utc = self
@@ -191,7 +191,9 @@ impl Reader {
             return Ok(None);
         }
         if ex.socket.poll(&mut self.dev, now)? {
-            let end = ex.tls.poll(&mut ex.socket, &mut self.dev, broker)?;
+            let end = ex
+                .tls
+                .poll(&mut ex.socket, &mut self.dev, broker, &mut self.clock)?;
             // Exercise revocation with authenticated plaintext already in RAM.
             // The release build never delays the parser.
             #[cfg(feature = "cancel-lab")]
@@ -210,7 +212,14 @@ impl Reader {
                 let mut frame = zeroize::Zeroizing::new(alloc::vec::Vec::with_capacity(
                     2 + ex.site.host.len() + ex.tls.response.len(),
                 ));
-                frame.push(mode);
+                let scripted = mode == 2
+                    && ex
+                        .site
+                        .url
+                        .strip_prefix("https://")
+                        .and_then(|s| s.strip_prefix(ex.site.host.as_str()))
+                        == Some("/aether-js.html");
+                frame.push(if scripted { 8 } else { mode });
                 frame.push(ex.site.host.len() as u8);
                 frame.extend_from_slice(ex.site.host.as_bytes());
                 frame.extend_from_slice(&ex.tls.response);
@@ -218,6 +227,14 @@ impl Reader {
                 let n = broker.parse(&frame, &mut out).ok_or("PARSER")?;
                 if n > 0 {
                     if !ex.lookup {
+                        // Do not publish a response delayed across a suspend.
+                        self.clock
+                            .exchange_time(
+                                crate::arch::x86_64::rtc::read(),
+                                devices::ticks(),
+                                ex.started_utc,
+                            )
+                            .ok_or("CLOCK")?;
                         let text = core::str::from_utf8(&out[..n]).map_err(|_| "UTF8")?;
                         return Ok(Some(zeroize::Zeroizing::new(text.into())));
                     }

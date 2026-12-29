@@ -39,7 +39,7 @@ def check(raw, kernel, ssd=False, lab=False):
     require(primary == gpt(last, 1, last-32), "GPT mirrors")
     entries = primary[1]
     require(entries[:16] == bytes.fromhex("28732ac11ff8d211ba4b00a0c93ec93b")
-            and any(entries[16:32]) and entries[16:32] != primary[0]
+            and not any(entries[48:56]) and any(entries[16:32]) and entries[16:32] != primary[0]
             and unpack_from("<QQ", entries, 32) == (esp, esp+sectors-1)
             and not any(entries[128:]), "EFI partition")
     # A fresh distribution has no data outside the ESP and GPT. Compare
