@@ -132,6 +132,11 @@ struct Context {
     fx: u64,
 }
 const _: () = assert!(core::mem::offset_of!(Context, fx) == 21 * 8);
+// Only kernel-owned boot fixtures run while this flag is set. A slow
+// software CPU can spend several PIT ticks translating the first JS call.
+#[cfg(feature = "internet")]
+static SCRIPT_FIXTURES: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
 struct Task {
     space: Space,
     context: Context,
@@ -179,6 +184,8 @@ impl Task {
                 let limit = match self.pid {
                     22 | 24 | 25 => 200,
                     18..=20 => 50,
+                    #[cfg(feature = "internet")]
+                    27 if SCRIPT_FIXTURES.load(Ordering::Relaxed) => 20,
                     _ => 3,
                 };
                 (self.slices >= limit).then_some(Exit::Budget)
@@ -264,10 +271,12 @@ pub fn parse_web(
         return None;
     };
     let n = code as usize - 1;
-    if input.first() != Some(&8) || n == 0 {
-        return Some(n);
-    }
-    let source = core::str::from_utf8(&out[..n]).ok()?;
+    let start = match (input.first(), n, out[0]) {
+        (Some(8), 1.., _) => 0,
+        (Some(2), 2.., 0) => 1,
+        _ => return Some(n),
+    };
+    let source = core::str::from_utf8(&out[start..n]).ok()?;
     let mut result = zeroize::Zeroizing::new([0; 4096]);
     let text = script::page_text(memory, offset, selectors, source, &mut result)?;
     const LABEL: &[u8] = b"TLSv1.3|Website JavaScript|";
@@ -316,7 +325,15 @@ fn run_worker(
             slices: 0,
         };
         let mut result = None;
-        for _ in 0..8 {
+        #[cfg(feature = "internet")]
+        let steps = if pid == 27 && SCRIPT_FIXTURES.load(Ordering::Relaxed) {
+            20
+        } else {
+            8
+        };
+        #[cfg(not(feature = "internet"))]
+        let steps = 8;
+        for _ in 0..steps {
             match task.step() {
                 Ok(None) => continue,
                 Ok(Some(exit)) => result = Some(exit),
@@ -471,6 +488,7 @@ pub(super) fn check(
     #[cfg(feature = "internet")]
     {
         tls::check(memory, offset, selectors)?;
+        SCRIPT_FIXTURES.store(true, Ordering::Relaxed);
         script::check(memory, offset, selectors)?;
         net::check(memory, offset, selectors)?;
         // Exercise the actual parser, including the separate output page,
@@ -495,6 +513,25 @@ pub(super) fn check(
         }
         use core::fmt::Write;
         let _ = writeln!(crate::Serial, "PAGE_SCRIPT_OK");
+        let mut dom = alloc::vec::Vec::from(&b"\x02\x0bexample.org"[..]);
+        dom.extend_from_slice(include_bytes!(
+            "../../../../crates/gx-parser/tests/dom.http"
+        ));
+        let expected_dom = b"TLSv1.3|Website JavaScript|Total 6 42";
+        if parse_web(memory, offset, selectors, &dom, &mut output) != Some(expected_dom.len())
+            || &output[..expected_dom.len()] != expected_dom
+            || !document(
+                memory,
+                offset,
+                selectors,
+                core::str::from_utf8(expected_dom).unwrap(),
+                false,
+            )
+        {
+            return Err("DOM integration");
+        }
+        SCRIPT_FIXTURES.store(false, Ordering::Relaxed);
+        let _ = writeln!(crate::Serial, "DOM_TEXT_OK");
         let good=b"\x02\x0bexample.comHTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\n\r\nOK";
         let expected = b"TLSv1.3|example.com|OK";
         if parse_web(

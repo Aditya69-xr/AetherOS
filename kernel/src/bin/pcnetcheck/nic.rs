@@ -93,6 +93,15 @@ pub struct Nic {
     pub mac: [u8; 6],
 }
 impl Nic {
+    #[cfg(feature = "internet")]
+    pub fn present() -> bool {
+        // SAFETY: only read the PCI identity at the supported BDF during boot.
+        // Never touch the BARs of an unrelated device.
+        unsafe {
+            Port::<u32>::new(0xcf8).write(0x80001800);
+            Port::<u32>::new(0xcfc).read() == 0x20001022
+        }
+    }
     pub fn start(info: &mut BootInfo) -> Self {
         let mut dma = Dma::new(info);
         // SAFETY: fixed PCI bus 0, slot 3, function 0 in our PIIX3 VM only.

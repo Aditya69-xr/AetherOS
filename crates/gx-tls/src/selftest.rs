@@ -14,6 +14,20 @@ pub fn check() -> bool {
     ]) {
         return false;
     }
+    // Establish the same provider policy at boot and on live connections.
+    // Reject an unexpected cipher before making a public request.
+    if groups.cipher_suites.is_empty()
+        || !groups.cipher_suites.iter().all(|s| {
+            matches!(
+                s.suite(),
+                rustls::CipherSuite::TLS13_AES_128_GCM_SHA256
+                    | rustls::CipherSuite::TLS13_AES_256_GCM_SHA384
+                    | rustls::CipherSuite::TLS13_CHACHA20_POLY1305_SHA256
+            )
+        })
+    {
+        return false;
+    }
     let mut local = RootCertStore::empty();
     local
         .add(CertificateDer::from(
@@ -40,7 +54,25 @@ pub fn check() -> bool {
     };
     let valid = 1767225600;
     let host = "verify.invalid";
-    check(&verifier, host, valid)
+    let mut changed = include_bytes!("../fixtures/leaf.der").to_vec();
+    let last = changed.len() - 1;
+    changed[last] ^= 1;
+    let invalid = [&changed[..], &changed[..last], &[][..]];
+    let rejects_bad_der = invalid.into_iter().all(|der| {
+        verifier
+            .verify_server_cert(
+                &CertificateDer::from(der),
+                &[],
+                &host.try_into().unwrap(),
+                &[],
+                UnixTime::since_unix_epoch(Duration::from_secs(valid)),
+            )
+            .is_err()
+    });
+    rejects_bad_der
+        && check(&verifier, host, valid)
+        && !check(&verifier, "sub.verify.invalid", valid)
+        && !check(&verifier, "verify.invalid.example", valid)
         && !check(&verifier, "other.invalid", valid)
         && !check(&verifier, host, 1704067200)
         && !check(&verifier, host, 1830297600)

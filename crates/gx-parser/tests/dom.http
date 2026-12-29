@@ -1,0 +1,15 @@
+HTTP/1.1 200 OK
+Content-Type: text/html; charset=utf-8
+Content-Security-Policy: default-src 'none'; script-src 'nonce-abcdefghijklmnopqrstuvwx'
+Content-Length: 303
+
+<!doctype html>
+<html><body>
+<h1 id="label">Total</h1>
+<p id="price">6</p>
+<output id="answer">pending</output>
+<script nonce="abcdefghijklmnopqrstuvwx">
+var price = document.getElementById('price');
+document.querySelector('#answer').textContent = Number(price.textContent) * 7;
+</script>
+</body></html>

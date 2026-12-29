@@ -300,9 +300,16 @@ pub fn parse(input: &[u8], out: &mut [u8; 4096]) -> Result<usize> {
         return Ok(0);
     };
     if mode == 8 {
-        let source = script::extract(raw, &data)?;
-        out[..source.len()].copy_from_slice(source);
-        return Ok(source.len());
+        return script::extract(raw, &data, out);
+    }
+    if mode == 2 && !plain {
+        // Passive pages always start with the TLS label. Reserve a binary tag
+        // for a complete, independently policy-checked script record.
+        if let Ok(n) = script::extract(raw, &data, out) {
+            out.copy_within(..n, 1);
+            out[0] = 0;
+            return Ok(n + 1);
+        }
     }
     if !matches!(mode, 2 | 3) {
         out[..4].copy_from_slice(&resolve(&data, host)?);

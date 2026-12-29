@@ -20,7 +20,7 @@ The source bundle also contains two Windows VM launchers. Run-Aether-Independent
 
 ## Boundary of this build
 
-The reader supports small public TLS 1.3 sites using IPv4, HTTP/1.1, plain text or passive HTML. The URL limit is 96 ASCII bytes. Queries, fragments, ports, private destinations, automatic redirects, attachments and compressed content are blocked. YouTube watch links with a bare 11-character ID are normalized locally into an explicit metadata request. The guest ignores player HTML. The local JavaScript command runs separately. Streaming and YouTube playback remain unavailable. A separate offline build tests stereo PCM output. The 16 KiB body limit and simple text extraction exclude many sites. There is no form submission or cookie store. Only the exact /aether-js.html endpoint can request the restricted script profile described below. A blocked or unavailable page may show a generic error. Terminal net shows a diagnostic label.
+The reader supports small public TLS 1.3 sites using IPv4, HTTP/1.1, plain text or passive HTML. The URL limit is 96 ASCII bytes. Queries, fragments, ports, private destinations, automatic redirects, attachments and compressed content are blocked. YouTube watch links with a bare 11-character ID are normalized locally into an explicit metadata request. The guest ignores player HTML. The local JavaScript command runs separately. Streaming and YouTube playback remain unavailable. A separate offline build tests stereo PCM output. The 16 KiB body limit and simple text extraction exclude many sites. There is no form submission or cookie store. A compatible document on any accepted HTTPS path can request the restricted script profile below. A blocked or unavailable page may show a generic error. Terminal net shows a diagnostic label.
 
 Aether owns the PCnet driver, smoltcp IPv4 and TCP stack, certificate validation and HTTP processing. The tested device is an Am79C973 at PCI bus 0, slot 3, with MAC 525400123456 and fixed NAT address 10.0.2.15/24 via gateway 10.0.2.2. Avoid bridged networking. The dedicated native build omits the COM2 Reader driver. It relies on getrandom with the CPU RDRAND backend and the UTC RTC provided by this VM. A compromised host can control both. Trust roots are embedded at build time and need maintenance.
 
@@ -112,7 +112,7 @@ The TLS worker first offers an X25519 key share. It keeps both other groups from
 
 ## Validation on the preview
 
-* 97 Rust tests passed, including desktop mailbox mutations, parser mutations, DNS aliases, numeric and private address rejection, HTTP framing, clock validation, tab cancellation and the net command. Formatting and Clippy passed. The cached source checker matched 111 archives and 6499 packaged files.
+* 98 Rust tests passed, including desktop mailbox mutations, parser mutations, DNS aliases, numeric and private address rejection, HTTP framing, clock validation, tab cancellation and the net command. Formatting and Clippy passed. The cached source checker matched 111 archives and 6499 packaged files.
 * EFI64 with Cloudflare and BIOS with Google each loaded example.com and the YouTube metadata inside the guest. The capture test requires exactly four outbound TLS connections for each two-page run and one for the bad-clock run. It checks frame recovery after each connection. The capture validator parses complete single-record ClientHellos under [RFC 8446 section 4](https://www.rfc-editor.org/rfc/rfc8446.html#section-4). It checks the exact server name, HTTP/1.1 as the sole ALPN offer, TLS 1.3 version offer, permitted cipher suite identifiers, a single correctly framed key share with no reuse in the capture, absence of early data and pre-shared keys and distinct client random fields within a run. The checker also validates outbound record boundaries and the optional second ClientHello. On this client retry path it requires the same client random, a fresh key share and the original policy. It rejects additional records after a held handshake and application records on the failed-clock trace. It assumes ordered guest payloads without retransmissions. These tests do not assess entropy quality or decrypt application records. The tests checked outbound TLS client names and ports, the paired resolver and site flows, no additional connections, and no request while typing an address. A deliberately advanced guest clock caused certificate rejection after only the resolver flow. The test restored the clock and disconnected diagnostic logging. Packet tests cover the guest adapter during the test window only.
 * The guest read its EFI loader and kernel file over AHCI after firmware handoff. The test compares both byte counts and CRC32 values against the local build. The extracted SSD VDI converted back to the exact generated SATA disk hash. A fresh boot loaded example.org with disconnected COM1 and disabled COM2. The portable bundle has no Python or Windows launcher.
 * In the earlier baseline the ordinary offline guest passed an empty capture test, private restart, desktop input and two restarts. A separate QEMU run measured 48.6 ms median and 58.4 ms p95 over 20 keys including capture at 1600 by 900. These are offline QEMU results. They do not measure native web latency or video performance.
@@ -159,23 +159,38 @@ The bundled [Micro QuickJS sources](https://github.com/bellard/mquickjs/tree/7db
 
 Local commands use their own execution mode. It receives source text and a result page. There is no DOM, network service, filesystem or persistent context exposed to it. The kernel tests functions, numeric operations, arrays, state disposal, missing host functions, syntax rejection, runaway execution and recovery at startup. This C runtime still needs independent review and fuzzing. The separate website execution mode is restricted as follows.
 
-## Restricted website JavaScript
+## Website JavaScript and text nodes
 
-In the native build, navigating to the exact HTTPS path `/aether-js.html` selects a development profile. Any origin that passes normal address and TLS policy can serve it. This includes confirmed links. Other paths retain passive rendering. No path activates general HTML scripting. Use test data only.
+Any HTTPS origin passing the normal address and certificate checks can supply a compatible document, including a confirmed link. Gxsink checks ordinary HTML responses for the supported nonce policy. A nonmatching response goes to the passive extractor. The legacy /aether-js.html path requires the active profile and rejects unsupported responses. Nothing here establishes that a publisher is safe. Use test data only.
 
-The site must send HTTP/1.1 status 200, valid length or chunk framing, and the following headers. Replace NONCE with a fresh unpredictable base64url value of 22 to 64 characters on each response. Both copies must match. The constant in the offline test is only a fixture.
+Send HTTP/1.1 status 200 with a correctly framed length or chunked body and these two headers. Replace NONCE with a fresh unpredictable base64url value of 22 to 64 characters on each response. Both copies must match. The constants in the offline tests are fixtures only.
 
 ```http
 Content-Type: text/html; charset=utf-8
 Content-Security-Policy: default-src 'none'; script-src 'nonce-NONCE'
 ```
 
-The entire body must follow this exact template without a final newline.
-
 ```html
-<!doctype html><html><body><script nonce="NONCE">document.body.textContent=6*7;</script></body></html>
+<!doctype html>
+<html><body>
+<h1 id="label">Total</h1>
+<p id="price">6</p>
+<output id="answer">pending</output>
+<script nonce="NONCE">
+var price = document.getElementById('price');
+document.querySelector('#answer').textContent = Number(price.textContent) * 7;
+</script>
+</body></html>
 ```
 
-Only the script and nonce vary. The script may contain up to 1024 printable ASCII bytes excluding the less-than sign. An additional policy, an external source, an unsupported character encoding or an incomplete message prevents execution. The guest provides a JavaScript object with one text property. The worker can return up to 192 printable ASCII bytes without the link separator. The broker supplies the page label and revalidates the final document. Page code receives no sockets, files, cookies, navigation API or host callbacks. The check is a narrow policy grammar. It does not implement the full CSP standard or a DOM.
+The native boot test requires this example to yield `Total 6 42`. It supplies the bundled HTTP response to the ordinary parser, a fresh JavaScript worker and the document checker. A separate test still exercises the legacy endpoint. These are synthetic responses. The public HTTPS regression uses text and metadata sites.
 
-Boot requires the HTTP fixture in crates/gx-parser/tests/script.http to traverse the parser, a fresh script worker and the document checker and produce 42. It records PAGE_SCRIPT_OK. This fixture does not test the path on an external HTTPS server. The live public pages used for regression checks exercise the ordinary text and metadata paths.
+The grammar accepts lowercase tags in this order, optional whitespace between elements, up to 12 flat h1, h2, p, span, div or output elements and one trailing script. Each element needs a unique double-quoted ID of 1 to 32 ASCII letters, digits, underscores or hyphens. Element text is printable ASCII without markup, ampersands or vertical bars. Element records occupy at most 1024 bytes. Source is at most 1024 ASCII bytes, with tabs and line breaks allowed and the less-than character excluded.
+
+The worker exposes a limited text model with body.children, document.getElementById and document.querySelector for a first tag match or ID. Assigning body.textContent replaces the displayed text. Otherwise the renderer joins child text values in order. The result must be 1 to 192 printable ASCII bytes without the link separator. JavaScript receives the data as a string separate from executable source. The site bindings reject eval and Function calls. There are no file, socket or navigation services for the script. The document API is experimental and lacks a full DOM, events, styles, external scripts and general CSP support.
+
+## Native image without a network adapter
+
+Run `python -I -B -S tests/standalone.py` after the internet build. This creates an aligned disk in target, validates it, and starts a 4 GiB QEMU guest without a NIC on each emulated controller. It checks EFI and kernel CRCs, both partition tables, the script checks and desktop readiness. Removing the PCnet device leaves networking offline. A present PCnet device must still pass the existing hardware checks. The fixed startup script fixtures have a 20-tick limit to accommodate software CPU translation. Before the desktop starts, the scheduler restores the three-tick limit for all submitted scripts. The engine also retains its own interrupt budget. The default QEMU test uses instruction-counted virtual time to exclude CPU translation delays. Add --wall-clock to measure the host-sensitive variant. Add --portable after exporting the VirtualBox bundle to compare its VDI with the aligned image and cold boot the VDI in QEMU. The tests always use snapshot mode.
+
+The storage allowlist covers the tested virtual controller IDs only. Do not flash this disk to physical storage.

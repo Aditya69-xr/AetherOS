@@ -1,8 +1,8 @@
-//! One canonical document grammar for the explicit /aether-js.html endpoint.
+//! Bounded nonce-authorized script and text nodes for an HTTPS document.
 //! No HTML recovery, entities, alternate encodings or external script loads.
 use super::Result;
 
-pub(super) fn extract<'a>(raw: &[u8], body: &'a [u8]) -> Result<&'a [u8]> {
+pub(super) fn extract(raw: &[u8], body: &[u8], out: &mut [u8; 4096]) -> Result<usize> {
     let mut headers = [httparse::EMPTY_HEADER; 64];
     let mut response = httparse::Response::new(&mut headers);
     if !response.parse(raw).map_err(|_| "HEADER")?.is_complete() {
@@ -33,16 +33,77 @@ pub(super) fn extract<'a>(raw: &[u8], body: &'a [u8]) -> Result<&'a [u8]> {
     {
         return Err("CSP");
     }
-    let code = body
-        .strip_prefix(b"<!doctype html><html><body><script nonce=\"")
-        .and_then(|v| v.strip_prefix(nonce))
-        .and_then(|v| v.strip_prefix(b"\">"))
-        .and_then(|v| v.strip_suffix(b"</script></body></html>"))
+    let mut doc = core::str::from_utf8(body)
+        .map_err(|_| "UTF8")?
+        .trim_ascii()
+        .strip_prefix("<!doctype html>")
+        .ok_or("DOCTYPE")?
+        .trim_ascii_start()
+        .strip_prefix("<html>")
+        .ok_or("HTML")?
+        .trim_ascii_start()
+        .strip_prefix("<body>")
+        .ok_or("BODY")?
+        .trim_ascii_start();
+    // One record per flat text element. The separator cannot occur in either
+    // source or text. No part of these records is interpolated into JS.
+    let mut ids = heapless::Vec::<&str, 12>::new();
+    let mut rows = heapless::String::<1024>::new();
+    while !doc.starts_with("<script ") {
+        let (tag, rest) = doc
+            .strip_prefix('<')
+            .and_then(|v| v.split_once(" id=\""))
+            .ok_or("ELEMENT")?;
+        if !matches!(tag, "h1" | "h2" | "p" | "div" | "span" | "output") {
+            return Err("ELEMENT");
+        }
+        let (id, rest) = rest.split_once("\">").ok_or("ID")?;
+        if !(1..=32).contains(&id.len())
+            || !id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+            || ids.contains(&id)
+        {
+            return Err("ID");
+        }
+        ids.push(id).map_err(|_| "NODES")?;
+        let (text, rest) = rest.split_once('<').ok_or("TEXT")?;
+        if !text
+            .bytes()
+            .all(|b| (32..=126).contains(&b) && !b"&|".contains(&b))
+        {
+            return Err("TEXT");
+        }
+        use core::fmt::Write;
+        write!(rows, "{tag}|{id}|{text}|").map_err(|_| "TEXT")?;
+        doc = rest
+            .strip_prefix('/')
+            .and_then(|v| v.strip_prefix(tag))
+            .and_then(|v| v.strip_prefix('>'))
+            .ok_or("CLOSE")?
+            .trim_ascii_start();
+    }
+    let code = doc
+        .strip_prefix("<script nonce=\"")
+        .and_then(|v| v.strip_prefix(core::str::from_utf8(nonce).ok()?))
+        .and_then(|v| v.strip_prefix("\">"))
+        .and_then(|v| v.strip_suffix("</html>"))
+        .and_then(|v| v.trim_ascii_end().strip_suffix("</body>"))
+        .and_then(|v| v.trim_ascii_end().strip_suffix("</script>"))
         .ok_or("DOCUMENT")?;
     if !(1..=1024).contains(&code.len())
-        || !code.iter().all(|b| (32..=126).contains(b) && *b != b'<')
+        || !code
+            .bytes()
+            .all(|b| matches!(b, 9 | 10 | 13 | 32..=126) && b != b'<')
     {
         return Err("SCRIPT");
     }
-    Ok(code)
+    let mut start = 0;
+    if !rows.is_empty() {
+        out[..rows.len()].copy_from_slice(rows.as_bytes());
+        out[rows.len()] = 31;
+        start = rows.len() + 1;
+    }
+    out[start..start + code.len()].copy_from_slice(code.as_bytes());
+    Ok(start + code.len())
 }

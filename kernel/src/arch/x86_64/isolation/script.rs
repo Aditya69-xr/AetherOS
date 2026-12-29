@@ -21,11 +21,15 @@ fn run(
     output: &mut [u8; 4096],
     page: bool,
 ) -> Option<usize> {
-    let limit = if page { 1024 } else { 96 };
-    if !(1..=limit).contains(&source.len()) || !source.bytes().all(|b| (32..=126).contains(&b)) {
+    let limit = if page { 2049 } else { 96 };
+    if !(1..=limit).contains(&source.len())
+        || !source
+            .bytes()
+            .all(|b| (32..=126).contains(&b) || (page && matches!(b, 9 | 10 | 13 | 31)))
+    {
         return None;
     }
-    let mut input = Zeroizing::new([0u8; 1034]);
+    let mut input = Zeroizing::new([0u8; 2059]);
     input[..10].copy_from_slice(if page { b"AETHERJS02" } else { b"AETHERJS01" });
     input[10..10 + source.len()].copy_from_slice(source.as_bytes());
     let free = memory.free();
@@ -79,15 +83,29 @@ pub(super) fn check(
             return Err("JS contract");
         }
     }
-    for (src, expected) in [
+    for (index, (src, expected)) in [
         ("document.body.textContent=6*7", Some("42")),
+        ("document.body.textContent=eval('6*7')", None),
+        ("document.body.textContent=Function('return 42')()", None),
+        (
+            "document.body.textContent=(function(){}).constructor('return 42')()",
+            None,
+        ),
+        (
+            "var compile=eval;try{compile('1');}catch(e){document.body.textContent='blocked';}",
+            Some("blocked"),
+        ),
         ("document.body.textContent=typeof fetch", Some("undefined")),
         ("document.body.textContent='x|https://example.org'", None),
         ("while(true){}", None),
         ("document.body.textContent=123+333", Some("456")),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let mut buf = Zeroizing::new([0; 4096]);
         if page_text(memory, offset, selectors, src, &mut buf) != expected {
+            let _ = writeln!(crate::Serial, "PAGE_JS_CHECK_FAIL {index}");
             return Err("page script contract");
         }
     }

@@ -71,6 +71,7 @@ try:
     manage("startvm","--type","headless")
     started=True
     wait(b"AETHER_READY")
+    if b"DOM_TEXT_OK" not in log.read_bytes():raise RuntimeError("Missing DOM check")
     if b"PAGE_SCRIPT_OK" not in log.read_bytes():raise RuntimeError("Missing page script integration test")
     if b"JS_ISOLATION_OK" not in log.read_bytes():raise RuntimeError("Missing JS worker self-test")
     if b"UI_RING3_OK" not in log.read_bytes():raise RuntimeError("Missing user desktop")

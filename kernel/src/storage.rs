@@ -49,11 +49,8 @@ pub fn discover() -> Result<Option<u32>> {
         if !matches!(class, 0x010601 | 0x010802) {
             continue;
         }
-        let known = if cfg!(feature = "internet") {
-            (id, class) == (0x28298086, 0x010601)
-        } else {
-            matches!((id, class), (0x29228086, 0x010601) | (0x00101b36, 0x010802))
-        };
+        let known = matches!((id, class), (0x29228086, 0x010601) | (0x00101b36, 0x010802))
+            || (cfg!(feature = "internet") && (id, class) == (0x28298086, 0x010601));
         if !known || (cfg!(feature = "journal-lab") && slot != 5) {
             return Err("unsupported storage");
         }
@@ -85,10 +82,8 @@ pub fn probe(
     );
     let (name, bar, pages) = match (pci(0), pci(8) >> 8) {
         (0x28298086, 0x010601) if cfg!(feature = "internet") => ("AHCI", pci(0x24), 1),
-        (0x29228086, 0x010601) if !cfg!(feature = "internet") => ("AHCI", pci(0x24), 1),
-        (0x00101b36, 0x010802) if !cfg!(feature = "internet") && pci(0x10) & 6 == 4 => {
-            ("NVME", pci(0x10), 2)
-        }
+        (0x29228086, 0x010601) => ("AHCI", pci(0x24), 1),
+        (0x00101b36, 0x010802) if pci(0x10) & 6 == 4 => ("NVME", pci(0x10), 2),
         _ => return Err("storage controller"),
     };
     if bar & 1 != 0 {

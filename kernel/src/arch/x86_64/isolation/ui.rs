@@ -485,7 +485,7 @@ fn slot(role: u32) -> usize {
 
 pub fn run(
     mut broker: Broker<'_>,
-    mut net: Reader,
+    mut net: Option<Reader>,
     screen: &mut Screen<'_>,
     size: (usize, usize),
     rtc: Option<u64>,
@@ -553,7 +553,13 @@ pub fn run(
             }
             old = Some(state.cursor);
             video.cancel_stale(&client.desk, broker.memory);
-            net.poll(&mut client.desk, &mut broker);
+            if let Some(reader) = net.as_mut() {
+                reader.poll(&mut client.desk, &mut broker);
+            } else if let Some((id, url)) = client.desk.take_request() {
+                let _url = Zeroizing::new(url);
+                client.desk.network_status("Offline");
+                client.desk.receive_page(id, "");
+            }
             video.poll(
                 &mut client.desk,
                 broker.memory,
@@ -579,7 +585,9 @@ pub fn run(
         }
         // Close dependencies before their parent.
         client.calculator.close(&mut broker);
-        net.revoke(&mut broker);
+        if let Some(reader) = net.as_mut() {
+            reader.revoke(&mut broker);
+        }
         client.desk.movie = None;
         video.cancel_stale(&client.desk, broker.memory);
         image.fill(0);

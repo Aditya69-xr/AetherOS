@@ -56,8 +56,10 @@ fn boot(info: &'static mut BootInfo) -> ! {
     if Serial.write_str("BOOT_ENTRY\nSERIAL_OK\n").is_err() {
         fail("serial timeout");
     }
-    #[cfg(any(feature = "internet", feature = "native-reader"))]
+    #[cfg(feature = "native-reader")]
     let adapter = nic::Nic::start(info);
+    #[cfg(feature = "internet")]
+    let adapter = nic::Nic::present().then(|| nic::Nic::start(info));
     #[cfg(feature = "storage-lab")]
     let arena = storage::discover()
         .unwrap_or_else(|s| fail(s))
@@ -129,8 +131,13 @@ fn boot(info: &'static mut BootInfo) -> ! {
     }
     #[cfg(feature = "internet")]
     {
-        if adapter.mac != CLIENT || arch::x86_64::display::resolver().is_some() {
+        if adapter.as_ref().is_some_and(|dev| dev.mac != CLIENT)
+            || arch::x86_64::display::resolver().is_some()
+        {
             fail("internet profile mismatch")
+        }
+        if adapter.is_none() {
+            let _ = writeln!(Serial, "NET_OFFLINE");
         }
         let _ = writeln!(Serial, "NOTES_OK ram");
         arch::x86_64::isolation::ui::run(
@@ -139,7 +146,7 @@ fn boot(info: &'static mut BootInfo) -> ! {
                 offset,
                 selectors,
             },
-            internet::Reader::new(adapter),
+            adapter.map(internet::Reader::new),
             &mut screen,
             (m.width, m.height),
             rtc,

@@ -309,7 +309,7 @@ fn script_document_requires_exact_policy_and_complete_frame() {
         fixture.replace("text/html", "text/plain"),
         fixture.replace("utf-8", "utf-7"),
         fixture.replace("nums[0]", "<script"),
-        fixture.replace("var nums", "var\nnums"),
+        fixture.replace("var nums", "var\0nums"),
         fixture.replace("\r\n", "\n"),
         fixture.replace("default-src 'none'", "default-src *"),
         fixture.replace("nonce=\"", "src  =\""),
@@ -327,7 +327,7 @@ fn script_document_requires_exact_policy_and_complete_frame() {
                 assert_eq!(len, n);
                 assert!(out[..len]
                     .iter()
-                    .all(|b| (32..=126).contains(b) && *b != b'<'));
+                    .all(|b| matches!(b, 9 | 10 | 13 | 32..=126) && *b != b'<'));
                 let start = full.len() - b"</script></body></html>".len() - n;
                 assert_eq!(&out[..len], &changed[start..start + n]);
             }
@@ -349,9 +349,10 @@ fn script_document_requires_exact_policy_and_complete_frame() {
             assert!(res.is_err());
         }
     }
-    let mut inert = full;
-    inert[0] = 2;
-    assert!(parse(&inert, &mut out).is_err());
+    let mut normal = full;
+    normal[0] = 2;
+    assert_eq!(parse(&normal, &mut out), Ok(n + 1));
+    assert_eq!(out[0], 0);
 }
 
 #[test]
@@ -381,4 +382,51 @@ fn verification_time_is_current_and_bounded() {
     assert_eq!(clock.exchange_time(None, 610, start), None);
     assert_eq!(clock.exchange_time(Some(midnight + 5), 620, start), None);
     assert_eq!(clock.exchange_time(Some(midnight + 21), 625, start), None);
+}
+
+#[test]
+fn ordinary_html_dispatches_only_authorized_flat_dom() {
+    let fixture = include_str!("dom.http");
+    let frame = |s: &str| [&b"\x02\x0bexample.org"[..], s.as_bytes()].concat();
+    let mut out = [0; 4096];
+    let full = frame(fixture);
+    let n = parse(&full, &mut out).unwrap();
+    assert!(out[..n].starts_with(b"\0h1|label|Total|p|price|6|output|answer|pending|\x1f"));
+    for end in 13..full.len() {
+        assert_eq!(parse(&full[..end], &mut out), Ok(0));
+    }
+    for invalid in [
+        fixture.replace("id=\"price\"", "id=\"label\""),
+        fixture.replace("Total", "To|al"),
+        fixture.replace("Total", "a<b>c"),
+        fixture.replace("Total", "a&bcd"),
+        fixture.replace("nonce-abc", "nonce-zzz"),
+        fixture.replace("script-src", "connect-src"),
+        fixture.replace("text/html", "text/plain"),
+        fixture.replace("pending", "bad\x1frow"),
+        fixture.replace("<p id=", "<i id="),
+        fixture.replace("</p>", "</b>"),
+        fixture.replace("id=\"answer\"", "onload=\"x\" "),
+    ] {
+        if let Ok(n) = parse(&frame(&invalid), &mut out) {
+            assert!(n == 0 || out[..n].starts_with(b"TLSv1.3|"));
+        }
+    }
+    for i in 13..full.len() {
+        let mut bytes = full.clone();
+        for bit in 0..8 {
+            bytes[i] ^= 1 << bit;
+            if let Ok(n @ 1..) = parse(&bytes, &mut out) {
+                if out[0] == 0 {
+                    let (rows, code) =
+                        out[1..n].split_at(out[1..n].iter().position(|b| *b == 31).unwrap());
+                    assert!(rows.len() <= 1024 && code.len() <= 1025);
+                    assert!(!code[1..].contains(&31));
+                } else {
+                    assert!(out[..n].starts_with(b"TLSv1.3|"));
+                }
+            }
+            bytes[i] = full[i];
+        }
+    }
 }
