@@ -35,6 +35,7 @@ pub struct Stats {
 /// separate address space for each job, while host tests run pure functions.
 pub enum Job<'a> {
     Address(&'a str),
+    Script(&'a str, &'a mut [u8; 192]),
     Text(&'a str),
 }
 
@@ -648,6 +649,7 @@ impl Desktop {
     }
     pub fn key_with_router(&mut self, k: Key, route: impl FnOnce(&str) -> Option<usize>) {
         self.key_with_worker(k, |job| match job {
+            Job::Script(_, _) => None,
             Job::Address(s) => route(s).map(|id| id as u64),
             Job::Text(s) => Some(aether_memory::text_tools::scan(s.as_bytes())),
         });
@@ -741,6 +743,11 @@ impl Desktop {
                 return;
             }
             let damage = browser.damage(self.w, self.h, k);
+            if k == Enter && browser.script_pending() {
+                browser.run_script(worker);
+                self.refresh(gxsink::window(self.w, self.h).inset(-19));
+                return;
+            }
             if !browser.key_with_router(k, |url| {
                 worker(Job::Address(url)).and_then(|n| usize::try_from(n).ok())
             }) {

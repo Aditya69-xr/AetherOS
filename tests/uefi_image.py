@@ -18,12 +18,14 @@ def check(raw, kernel, ssd=False, lab=False):
         require(len(raw) in (64*1024**2, 96*1024**2), "unexpected SATA fixture")
     last, esp = (len(raw)//512-1, 2048) if ssd else (sectors+127, 34)
     require(len(raw) == (last+1) * 512, "unexpected image size")
-    require(raw[510:512] == b"\x55\xaa" and raw[450] == 0xee
+    require(raw[510:512] == b"\x55\xaa" and raw[446] == 0 and raw[450] == 0xee and not any(raw[462:510])
             and unpack_from("<II", raw, 454) == (1, last), "protective MBR")
 
     def gpt(current, backup, start):
         header = bytearray(raw[current*512:current*512+92])
         require(unpack_from("<8sII", header) == (b"EFI PART", 65536, 92), "GPT format")
+        require(not any(header[20:24]) and any(header[56:72])
+                and not any(raw[current*512+92:(current+1)*512]), "GPT reserved fields")
         checksum = unpack_from("<I", header, 16)[0]
         header[16:20] = bytes(4)
         require(crc32(header) == checksum, "GPT header CRC")
@@ -37,6 +39,7 @@ def check(raw, kernel, ssd=False, lab=False):
     require(primary == gpt(last, 1, last-32), "GPT mirrors")
     entries = primary[1]
     require(entries[:16] == bytes.fromhex("28732ac11ff8d211ba4b00a0c93ec93b")
+            and any(entries[16:32]) and entries[16:32] != primary[0]
             and unpack_from("<QQ", entries, 32) == (esp, esp+sectors-1)
             and not any(entries[128:]), "EFI partition")
     # A fresh distribution has no data outside the ESP and GPT. Compare
@@ -48,6 +51,7 @@ def check(raw, kernel, ssd=False, lab=False):
     fs = raw[esp*512:(esp+sectors)*512]
     require(fs[510:512] == b"\x55\xaa" and
             unpack_from("<HBHBHHBH", fs, 11) == (512, 2, 1, 2, 512, sectors, 248, table), "FAT12 layout")
+    require(unpack_from("<I",fs,28)[0] == (esp if ssd else 0), "FAT offset")
     root_start=1+2*table
     data_start=root_start+32
     fat=fs[512:(1+table)*512]
@@ -126,7 +130,7 @@ if __name__ == "__main__":
     disk = bytearray((ROOT/"aether/aether-uefi.img").read_bytes())
     expected = (ROOT/"x86_64-unknown-none/release/kernel").read_bytes()
     check(disk, expected)
-    for offset in (510, 528, 1024, -512, -1024, 34*512+11, 35*512, disk.index(b"BOOTX64 EFI"),
+    for offset in (446, 462, 509, 604, -1, 34*512+28, 510, 528, 1024, -512, -1024, 34*512+11, 35*512, disk.index(b"BOOTX64 EFI"),
                    disk.index(expected)+64, disk.index(b'"serial_logging"')+18,
                    disk.index(b'"_test_sentinel"')+64, disk.index(b"KERNEL~1   ")+64,
                    (34+8192)*512-1, (34+8192)*512):
@@ -139,4 +143,4 @@ if __name__ == "__main__":
             raise RuntimeError(f"accepted mutation at {offset}")
         finally:
             disk[offset] ^= 1
-    print("PASS GPT mirrors, FAT12 chains, x64 EFI loader, exact kernel, empty gaps, boot settings and 14 corruption cases")
+    print("PASS GPT mirrors, FAT12 chains, x64 EFI loader, exact kernel, empty gaps, boot settings and 20 corruption cases")

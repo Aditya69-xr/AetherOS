@@ -27,7 +27,7 @@ def verify_diagnostics(raw):
     """Only public test sentinels. Never echo any matching data."""
     folded = raw.lower()
     for value in (b"example.com", b"example.org", b"youtube.com", b"jNQXAC9IVRw",
-                  b"private note sample", b"cat Build.txt", b"alpha beta", b"/tmp/count", b"123-7", b"127.0.0.1", b"recovered"):
+                  b"js 6*7", b"while(true)", b"123+333", b"private note sample", b"cat Build.txt", b"alpha beta", b"/tmp/count", b"123-7", b"127.0.0.1", b"recovered"):
         if value.lower() in folded:
             raise RuntimeError("private input in guest diagnostic output")
 

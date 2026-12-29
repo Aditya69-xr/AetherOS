@@ -164,6 +164,31 @@ impl Browser {
         self.next = None;
         self.reset_bar();
     }
+    pub(super) fn script_pending(&self) -> bool {
+        self.resolver.is_some_and(reader::native)
+            && self.edit.as_ref().is_some_and(|s| s.starts_with("js "))
+    }
+    pub(super) fn run_script(&mut self, worker: impl FnOnce(Job<'_>) -> Option<u64>) {
+        let source = self.edit.take().unwrap();
+        let mut reply = Zeroizing::new([0u8; 192]);
+        let output = worker(Job::Script(&source[3..], &mut reply))
+            .and_then(|n| reply.get(..usize::try_from(n).ok()?))
+            .filter(|s| s.iter().all(|b| (32..=126).contains(b)))
+            .and_then(|s| core::str::from_utf8(s).ok());
+        let text = match output {
+            Some("") => "(empty string)",
+            Some(value) => value,
+            None => "Evaluation stopped. Check syntax, time and output limits.",
+        };
+        self.next = None;
+        self.previous = self.remote.take().filter(|p| p.serial.is_none());
+        self.remote = Some(reader::Page::new(
+            "aether://js".into(),
+            "JavaScript result".into(),
+            text.into(),
+        ));
+        self.reset_bar();
+    }
     fn reset_bar(&mut self) {
         self.edit = None;
         self.blocked = false;

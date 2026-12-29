@@ -13,6 +13,10 @@ Invoke-AetherEnvironment $root {
     if(!(Test-Path "$root\.tools\zig\ziglang\zig.exe")){
         Invoke-AetherNative python -I -m zipfile -e $wheel "$root\.tools\zig"
     }
+    Invoke-AetherNative python -I -B -S "$root/scripts/verify-zig.py"
+    & "$root/scripts/build-js.ps1"
+    $oldJs=$env:AETHER_JS
+    $env:AETHER_JS="$root\target\gx-js"
     $old=$env:RUSTFLAGS
     $oldCalc=$env:AETHER_CALC
     $oldUi=$env:AETHER_UI
@@ -53,7 +57,7 @@ Invoke-AetherEnvironment $root {
         $env:AETHER_UI="$root\target\x86_64-unknown-none\release\gx-ui"
         $env:RUSTFLAGS=$kernelFlags
         Invoke-AetherNative $cargo build --locked --release -p kernel --features $profileName --bin kernel --target x86_64-unknown-none
-    } finally { $env:AETHER_CALC=$oldCalc; $env:AETHER_UI=$oldUi; $env:AETHER_VIDEO=$oldVideo; $env:AETHER_NET=$oldNet; $env:AETHER_TLS=$oldTls; $env:RUSTFLAGS=$old; $env:AETHER_PARSER=$oldParser }
+    } finally { $env:AETHER_JS=$oldJs; $env:AETHER_CALC=$oldCalc; $env:AETHER_UI=$oldUi; $env:AETHER_VIDEO=$oldVideo; $env:AETHER_NET=$oldNet; $env:AETHER_TLS=$oldTls; $env:RUSTFLAGS=$old; $env:AETHER_PARSER=$oldParser }
     Invoke-AetherNative $cargo build --locked --release -p xtask --features uefi
     $dir="$root\target\$profileName"
     $dest="$dir\target\x86_64-unknown-none\release"

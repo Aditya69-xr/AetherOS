@@ -244,7 +244,7 @@ impl Memory {
         input: &[u8],
     ) -> Result<Space, &'static str> {
         let parser = cfg!(feature = "internet") && slot == 16;
-        let large_worker = cfg!(feature = "internet") && matches!(slot, 17..=19 | 21..=24);
+        let large_worker = cfg!(feature = "internet") && matches!(slot, 17..=19 | 21..=24 | 26);
         let (program, init, size) = if large_worker {
             aether_memory::elf::tls_segments(image).ok_or("invalid service ELF")?
         } else {
@@ -380,9 +380,9 @@ impl Memory {
                     .ignore();
             }
         }
-        // The kernel owns this page for the lifetime of the TLS process.
+        // The kernel owns this page for the lifetime of each floating-point worker.
         // It is never mapped in the user subtree and reap wipes it.
-        let fx = if cfg!(feature = "internet") && slot == 17 {
+        let fx = if cfg!(feature = "internet") && matches!(slot, 17 | 26) {
             let frame = owned.allocate_frame().ok_or("SIMD state")?;
             let area = direct(frame);
             // SAFETY: exclusive, page-aligned frame. Only the initial control

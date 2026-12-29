@@ -232,6 +232,7 @@ fn boot(info: &'static mut BootInfo) -> ! {
                 } else if let Some(key) = keyboard.byte(b) {
                     use arch::x86_64::isolation;
                     desk.key_with_worker(key, |job| match job {
+                        desktop::Job::Script(_, _) => None,
                         desktop::Job::Address(s) => {
                             isolation::route(&mut memory, offset, selectors, s).map(|id| id as u64)
                         }

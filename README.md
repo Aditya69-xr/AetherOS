@@ -67,7 +67,7 @@ For a YouTube title and channel preview press Ctrl + L, type **yt jNQXAC9IVRw** 
 
 Run **Run-Reader.cmd** for Cloudflare encrypted DNS or `Run-Reader.cmd google` for Google. Press **Ctrl + L**, type `example.com` and press Enter. Scroll with PgUp/PgDn. Click a link or press its number to preview the destination, then Enter to request it. Alt + B goes back one document. Ctrl + I shows connection details. Alt + W closes Gxsink and drops navigation state. Closing does not cancel a request already sent.
 
-Only short public HTTPS addresses without query strings, credentials or ports work. Reader shows limited ASCII text and six links. Redirects, forms, downloads, images and JavaScript are unsupported. Websites see the host IP. Use public documents only. See [scope and risks](docs/release-06.md).
+Only short public HTTPS addresses without query strings, credentials or ports work. Reader shows limited ASCII text and six links. Redirects, forms, downloads, images and website scripts are unsupported. The separate [native profile](docs/native-internet.md) includes a local JavaScript command. Websites see the host IP. Use public documents only. See [scope and risks](docs/release-06.md).
 
 Run-Reader.cmd and the QEMU transport tests require local .tools QEMU from setup.ps1. The VirtualBox Reader uses Oracle VirtualBox instead. Both Readers require Windows Python 3.14 and the certifi 2026.10.23 CA file in that interpreter's purelib. The helper checks the file digest and fails closed on a mismatch. For a fresh install, use a dedicated Python environment with that package. Never bypass verification. Offline launchers need no Python.
 

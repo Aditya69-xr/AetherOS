@@ -71,6 +71,7 @@ try:
     manage("startvm","--type","headless")
     started=True
     wait(b"AETHER_READY")
+    if b"JS_ISOLATION_OK" not in log.read_bytes():raise RuntimeError("Missing JS worker self-test")
     if b"UI_RING3_OK" not in log.read_bytes():raise RuntimeError("Missing user desktop")
     if google:
         control("keyboardputscancode","1d","20","a0","9d")
@@ -82,6 +83,14 @@ try:
         control("keyboardputscancode","01","81")
         if trace.stat().st_size>44: raise RuntimeError("unexpected local playback traffic")
         print("PASS guest VP8 playback without network traffic",flush=True)
+        for expression, filename in [("js 6*7","script"), ("js while(true){}","limit"), ("js 123+333","again")]:
+            control("keyboardputscancode","1d","26","a6","9d")
+            control("keyboardputstring",expression)
+            control("keyboardputscancode","1c","9c")
+            control("screenshotpng",out/(filename+".png"))
+            if trace.stat().st_size>44 or b"UI_REAP_OK" in log.read_bytes():
+                raise RuntimeError("local script caused traffic or desktop failure")
+        print("PASS local JS commands without VM network traffic",flush=True)
     # Numeric destinations must not get DNS, ARP or TCP traffic.
     control("keyboardputscancode","1d","26","a6","9d")
     control("keyboardputstring","127.0.0.1")

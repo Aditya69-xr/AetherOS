@@ -9,6 +9,7 @@ pub const ADDRESS: u64 = 17;
 pub const TEXT: u64 = 18;
 pub const REQUEST: u64 = 19;
 pub const CALC: u64 = 20;
+pub const SCRIPT: u64 = 21;
 pub const WEB: u32 = 22;
 pub const SHELL: u32 = 24;
 pub const EDITOR: u32 = 25;
@@ -17,7 +18,7 @@ pub const RESUMED: u32 = 8;
 pub const CLEAR_LOCAL: u32 = 16;
 pub fn app_service(pid: u64, op: u64) -> bool {
     match pid as u32 {
-        WEB if pid == WEB as u64 => matches!(op, FRAME | ADDRESS | REQUEST),
+        WEB if pid == WEB as u64 => matches!(op, FRAME | ADDRESS | REQUEST | SCRIPT),
         SHELL if pid == SHELL as u64 => matches!(op, FRAME | TEXT | CALC),
         EDITOR if pid == EDITOR as u64 => matches!(op, FRAME | CALC),
         _ => false,
@@ -124,7 +125,7 @@ mod tests {
                     FRAME => true,
                     TEXT => pid == SHELL,
                     CALC => pid != WEB,
-                    ADDRESS | REQUEST => pid == WEB,
+                    ADDRESS | REQUEST | SCRIPT => pid == WEB,
                     _ => false,
                 };
                 assert_eq!(app_service(pid.into(), op), allowed);

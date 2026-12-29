@@ -37,7 +37,15 @@ fn calculator(key: u8) -> Option<[u8; 48]> {
     Some(out)
 }
 fn job(input: Job<'_>) -> Option<u64> {
+    let mut result = None;
     let (op, text) = match input {
+        Job::Script(s, dst) => {
+            if s.is_empty() || s.len() > 96 {
+                return None;
+            }
+            result = Some(dst);
+            (SCRIPT, s)
+        }
         Job::Address(s) => (ADDRESS, s),
         Job::Text(s) => (TEXT, s),
     };
@@ -47,6 +55,17 @@ fn job(input: Job<'_>) -> Option<u64> {
         core::ptr::copy_nonoverlapping(text.as_ptr(), SURFACE as *mut u8, text.len());
     }
     let n = call(op, text.len() as u64);
+    if let Some(dst) = result {
+        // SAFETY: while the worker is stopped the supervisor writes at most
+        // 192 bytes into this UI-owned window. No reference crosses the trap.
+        unsafe {
+            if n <= 192 {
+                core::ptr::copy_nonoverlapping(SURFACE as *const u8, dst.as_mut_ptr(), n as usize);
+            }
+            core::ptr::write_bytes(SURFACE as *mut u8, 0, 192);
+        }
+        return (n <= 192).then_some(n);
+    }
     // SAFETY: same checked window. Do not retain an extra copy of the job.
     unsafe { core::ptr::write_bytes(SURFACE as *mut u8, 0, text.len()) }
     (n != u64::MAX).then_some(n)

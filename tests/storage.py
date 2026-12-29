@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 import time
 import sys
-if set(sys.argv[1:]).difference(('--large', '--audio', '--bad-fat', '--bad-mirror', '--moved', '--ambiguous')):
+if set(sys.argv[1:]).difference(('--large', '--audio', '--bad-fat', '--bad-mirror', '--moved', '--ambiguous', '--hybrid')):
     raise SystemExit("Unknown storage test option")
 import struct
 from zlib import crc32
@@ -15,7 +15,8 @@ large="--large" in sys.argv
 sectors=1 << 30 if large else 4224
 negative="--bad-mirror" in sys.argv
 bad_fat="--bad-fat" in sys.argv
-if negative and bad_fat:
+hybrid="--hybrid" in sys.argv
+if sum((negative,bad_fat,hybrid))>1:
     raise ValueError("select a single corruption test")
 
 root=Path(__file__).resolve().parents[1]
@@ -74,7 +75,7 @@ def large_fixture(disk, payload):
 
 slot = 11 if "--moved" in sys.argv else 5
 ambiguous = "--ambiguous" in sys.argv
-if ambiguous and (negative or bad_fat):
+if ambiguous and (negative or bad_fat or hybrid):
     raise ValueError("select a single negative test")
 for mode,devices in [
     ("AHCI",["-device",f"ich9-ahci,id=ssd,addr={slot:02x}.0","-device","ide-hd,drive=test,bus=ssd.0"]),
@@ -85,6 +86,9 @@ for mode,devices in [
     log=folder/(mode+".log")
     disk=folder/(mode+".img")
     payload=bytearray(image)
+    if hybrid:
+        # Stray metadata in a second MBR record. GPT remains valid.
+        payload[462+1]=1
     if negative:
         # A valid CRC on each header must not hide mismatched disk identities.
         payload[-512+56]^=1
@@ -139,6 +143,11 @@ for mode,devices in [
     if f"STORAGE_SECTORS {sectors}".encode() not in data.splitlines():
         raise RuntimeError(("device size mismatch",mode,data[-500:]))
     print("PASS",mode,"detected",sectors,"sectors")
+    if hybrid:
+        if b"AETHER_FAIL protective MBR" not in data or b"AETHER_READY" in data or b"FAT_EFI_OK" in data:
+            raise RuntimeError(("ignored extra MBR entry",mode,data[-420:]))
+        print("PASS",mode,"rejected extra MBR entry before filesystem access")
+        continue
     if negative:
         if b"AETHER_FAIL GPT identity" not in data or b"AETHER_READY" in data or b"AUDIO_DMA_OK" in data:
             raise RuntimeError(("mirror mismatch was not rejected",mode,data[-350:]))

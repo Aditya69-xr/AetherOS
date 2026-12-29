@@ -854,3 +854,33 @@ fn native_html_navigation_requires_confirmation() {
     assert_eq!(url, "https://example.org/news");
     assert!(d.take_request().is_none());
 }
+
+#[test]
+fn javascript_is_local_and_checks_worker_output() {
+    use Key::*;
+    let mut d = Desktop::new(1280, 720, Stats::default());
+    d.enable_reader(NATIVE);
+    for (count, value, expected) in [
+        (Some(2), b"42", "42"),
+        (Some(0), b"xx", "(empty string)"),
+        (Some(193), b"xx", "Evaluation stopped"),
+        (Some(2), b"x\n", "Evaluation stopped"),
+        (None, b"xx", "Evaluation stopped"),
+    ] {
+        d.key(Ctrl(b'l'));
+        type_ascii(&mut d, "js 6*7");
+        d.key_with_worker(Enter, |job| {
+            let Job::Script(code, dst) = job else {
+                panic!()
+            };
+            assert_eq!(code, "6*7");
+            dst[..2].copy_from_slice(value);
+            count
+        });
+        assert!(d.take_request().is_none());
+        let page = d.browser.as_ref().unwrap().remote.as_ref().unwrap();
+        assert_eq!(page.url, "aether://js");
+        assert!(page.text.starts_with(expected));
+        assert!(page.links.is_empty());
+    }
+}

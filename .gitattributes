@@ -4,3 +4,7 @@ Cargo.lock text eol=lf
 *.cmd text eol=crlf
 *.ps1 text eol=crlf
 system/*.txt text eol=lf
+
+vendor/mquickjs/** -text
+crates/gx-js/*.h -text
+scripts/mquickjs.sha256 text eol=lf

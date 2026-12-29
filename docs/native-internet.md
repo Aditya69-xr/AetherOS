@@ -10,6 +10,7 @@ The source bundle also contains two Windows VM launchers. Run-Aether-Independent
 
 | Control | Action |
 | --- | --- |
+| Ctrl + L, type js 6*7, Enter | Run a local expression in a fresh worker |
 | Ctrl + L, type example.org, Enter | Request a small HTTPS page |
 | Ctrl + L, type yt jNQXAC9IVRw, Enter | Fetch the YouTube title and channel via oEmbed |
 | Ctrl + M on an idle tab | Play the bundled silent VP8 sample. Space or click pauses, resumes or replays. Esc returns to the tab |
@@ -19,7 +20,7 @@ The source bundle also contains two Windows VM launchers. Run-Aether-Independent
 
 ## Boundary of this build
 
-The reader supports small public TLS 1.3 sites using IPv4, HTTP/1.1, plain text or passive HTML. The URL limit is 96 ASCII bytes. Queries, fragments, ports, private destinations, automatic redirects, attachments and compressed content are blocked. YouTube watch links with a bare 11-character ID are normalized locally into an explicit metadata request. The guest ignores player HTML. The internet build has no JavaScript engine, streaming pipeline or YouTube playback. A separate offline build tests stereo PCM output. The 16 KiB body limit and simple text extraction exclude many sites. There is no form submission, cookie store or remote script execution. A blocked or unavailable page may show a generic error. Terminal net shows a diagnostic label.
+The reader supports small public TLS 1.3 sites using IPv4, HTTP/1.1, plain text or passive HTML. The URL limit is 96 ASCII bytes. Queries, fragments, ports, private destinations, automatic redirects, attachments and compressed content are blocked. YouTube watch links with a bare 11-character ID are normalized locally into an explicit metadata request. The guest ignores player HTML. The local JavaScript command runs separately. Streaming and YouTube playback remain unavailable. A separate offline build tests stereo PCM output. The 16 KiB body limit and simple text extraction exclude many sites. There is no form submission, cookie store or remote script execution. A blocked or unavailable page may show a generic error. Terminal net shows a diagnostic label.
 
 Aether owns the PCnet driver, smoltcp IPv4 and TCP stack, certificate validation and HTTP processing. The tested device is an Am79C973 at PCI bus 0, slot 3, with MAC 525400123456 and fixed NAT address 10.0.2.15/24 via gateway 10.0.2.2. Avoid bridged networking. The dedicated native build omits the COM2 Reader driver. It relies on getrandom with the CPU RDRAND backend and the UTC RTC provided by this VM. A compromised host can control both. Trust roots are embedded at build time and need maintenance.
 
@@ -63,7 +64,7 @@ Use only public test material. The guest uses rustls 0.23.49 with ring 0.17.14. 
 
 Before connecting to a resolver or origin, the broker checks the RTC date, rejects backward steps and checks for lag of more than two whole seconds against elapsed PIT ticks. An active exchange also rechecks the clock after each 100 elapsed timer ticks and rejects samples more than 20 seconds past its initial certificate time. A confirmed session reset preserves the clock history. A reboot loses the clock history. The VM host still controls both clocks, and the check cannot authenticate initial time or detect every forward jump.
 
-Only the TLS process uses the freestanding SSE2 target. The scheduler saves and restores x87/SSE state in a kernel-only frame, and wipes that page on teardown. Each worker tests XMM15 at entry and across a yield. Boot runs a local WebPKI check using a fixture CA and leaf without private keys. It requires a valid positive control and rejection of an incorrect name, a premature or expired date and a chain outside the public root store. Only the separate test verifier trusts the fixture CA. A failed boot check stops startup.
+The TLS and JavaScript workers both use floating-point register state. The scheduler saves and restores x87/SSE state in a kernel-only frame, and wipes that page on teardown. The TLS worker tests XMM15 at entry and across a yield. Boot runs a local WebPKI check using a fixture CA and leaf without private keys. It requires a valid positive control and rejection of an incorrect name, a premature or expired date and a chain outside the public root store. Only the separate test verifier trusts the fixture CA. A failed boot check stops startup.
 
 This build uses webpki-roots 1.0.12, smoltcp 0.14.0, getrandom 0.4.4, httparse 1.10.1, heapless 0.8.0 and serde-json-core 0.6.0. See Cargo.lock for transitive versions. A local archive integrity check is not an independent security audit.
 
@@ -111,12 +112,12 @@ The TLS worker first offers an X25519 key share. It keeps both other groups from
 
 ## Validation on the preview
 
-* 92 Rust tests passed, including desktop mailbox mutations, parser mutations, DNS aliases, numeric and private address rejection, HTTP framing, clock validation, tab cancellation and the net command. Formatting and Clippy passed. The cached source checker matched 111 archives and 6499 packaged files.
+* 93 Rust tests passed, including desktop mailbox mutations, parser mutations, DNS aliases, numeric and private address rejection, HTTP framing, clock validation, tab cancellation and the net command. Formatting and Clippy passed. The cached source checker matched 111 archives and 6499 packaged files.
 * EFI64 with Cloudflare and BIOS with Google each loaded example.com and the YouTube metadata inside the guest. The capture test requires exactly four outbound TLS connections for each two-page run and one for the bad-clock run. It checks frame recovery after each connection. The capture validator parses complete single-record ClientHellos under [RFC 8446 section 4](https://www.rfc-editor.org/rfc/rfc8446.html#section-4). It checks the exact server name, HTTP/1.1 as the sole ALPN offer, TLS 1.3 version offer, permitted cipher suite identifiers, a single correctly framed key share with no reuse in the capture, absence of early data and pre-shared keys and distinct client random fields within a run. The checker also validates outbound record boundaries and the optional second ClientHello. On this client retry path it requires the same client random, a fresh key share and the original policy. It rejects additional records after a held handshake and application records on the failed-clock trace. It assumes ordered guest payloads without retransmissions. These tests do not assess entropy quality or decrypt application records. The tests checked outbound TLS client names and ports, the paired resolver and site flows, no additional connections, and no request while typing an address. A deliberately advanced guest clock caused certificate rejection after only the resolver flow. The test restored the clock and disconnected diagnostic logging. Packet tests cover the guest adapter during the test window only.
 * The guest read its EFI loader and kernel file over AHCI after firmware handoff. The test compares both byte counts and CRC32 values against the local build. The extracted SSD VDI converted back to the exact generated SATA disk hash. A fresh boot loaded example.org with disconnected COM1 and disabled COM2. The portable bundle has no Python or Windows launcher.
-* In the earlier baseline the ordinary offline guest passed an empty capture test, private restart, desktop input and two restarts. A separate QEMU run measured 18.3 ms median and 21.4 ms p95 over 20 keys including capture at 1600 by 900. These are offline QEMU results. They do not measure native web latency or video performance.
+* In the earlier baseline the ordinary offline guest passed an empty capture test, private restart, desktop input and two restarts. A separate QEMU run measured 48.6 ms median and 58.4 ms p95 over 20 keys including capture at 1600 by 900. These are offline QEMU results. They do not measure native web latency or video performance.
 
-* The read-only M12 preflight verifies both GPT copies, FAT12 allocation chains, the EFI executable format and equality with the local kernel build. It rejects fourteen in-memory corruptions. The export checker verifies that bootloader logging stays off, the expected directories contain no extra records, and unused FAT data, file tails and partition gaps contain only zeros. It does not prove that the guest or host leaves no traces after boot. It is specific to this image layout and does not establish authenticity, Secure Boot support or SSD compatibility.
+* The read-only M12 preflight verifies both GPT copies, FAT12 allocation chains, the EFI executable format and equality with the local kernel build. It rejects twenty in-memory corruptions. The export checker verifies that bootloader logging stays off, the expected directories contain no extra records, and unused FAT data, file tails and partition gaps contain only zeros. It does not prove that the guest or host leaves no traces after boot. It is specific to this image layout and does not establish authenticity, Secure Boot support or SSD compatibility.
 
 See the [roadmap](roadmap.md) for open work.
 
@@ -126,7 +127,7 @@ The disposable image builder copies the checked 4 MiB EFI filesystem to LBA 2048
 
 ## Reproduce
 
-Use the project's pinned toolchain on Windows. The TLS worker needs the pinned Rust source component, Python with pip, and the Zig 0.14.1 compiler. The build script downloads the Windows wheel to .tools and checks its SHA-256 before extraction. The worker build uses upstream ring assembly from the Cargo registry because the default bare-metal target omits the ELF assembly list. Power off the dedicated VMs first. The three internet tests contact public services. The last one advances only the test VM's firmware clock for a negative test.
+Use the project's pinned toolchain on Windows. The TLS worker needs the pinned Rust source component, Python with pip, and the Zig 0.14.1 compiler. The build script downloads the Windows wheel to .tools and checks its SHA-256 before extraction. The build compares the extracted compiler and libraries with the wheel before compiling native workers. The worker build uses upstream ring assembly from the Cargo registry because the default bare-metal target omits the ELF assembly list. Power off the dedicated VMs first. The three internet tests contact public services. The last one advances only the test VM's firmware clock for a negative test.
 
 ~~~powershell
 .\dev.ps1 test
@@ -149,3 +150,11 @@ python -I -B -S tests/internet.py --uefi --cancel
 ~~~
 
 The portable test reports paths to the paused clip and the HTTPS page for manual inspection. The native UEFI disk is target/internet/target/aether/aether-uefi.img and the BIOS disk is target/internet/target/aether/aether.img. Portable export creates a fresh machine and unregisters it without deleting its disk. Both the portable export and the source archive are unsigned development bundles.
+
+## Local scripting in the native profile
+
+Press Ctrl + L, enter `js 6*7` and press Enter to see 42. The 96-byte address bar includes the three-character prefix. Each submission gets a new user address space and a 256 KiB JavaScript heap. Results are limited to 192 printable ASCII bytes. Timing out, throwing or returning unsupported output stops that evaluation. Run `js while(true){}` followed by `js 123+333` to test recovery. Do not paste untrusted code or secrets.
+
+The bundled [Micro QuickJS sources](https://github.com/bellard/mquickjs/tree/7dbcb772e3370951dda120de9ce38a749b5ca6eb) retain their upstream license in vendor/mquickjs. The worker uses the Zig distribution's musl x86-64 jump routines. Run `python -I -B -S scripts/verify-js.py` to check source and generated header hashes. Add `--bindings` after the Zig toolchain is available to compile a temporary generator and compare both headers. The restricted generator omits host bindings, timers, Date and Math.random. The manifest detects accidental changes and must itself come from a trusted checkout.
+
+Only an explicit local command can start the worker through the browser interface. It receives source text and a result page. There is no DOM, network service, filesystem or persistent context exposed to it. The kernel tests functions, numeric operations, arrays, state disposal, missing host functions, syntax rejection, runaway execution and recovery at startup. This C runtime still needs independent review and fuzzing. Website scripts remain disabled.

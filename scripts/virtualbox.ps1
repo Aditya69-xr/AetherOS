@@ -135,6 +135,8 @@ if ($Portable) {
             Copy-Item -LiteralPath $file.FullName -Destination $path
         }
     }
+    Copy-Item "$root/vendor/mquickjs/LICENSE" "$licenses/LICENSE-mquickjs"
+    Copy-Item "$root/.tools/zig/ziglang/lib/libc/musl/COPYRIGHT" "$licenses/LICENSE-musl"
     Copy-Item "$root\crates\desktop\assets\*OFL.txt" $licenses.FullName
     Compress-Archive -LiteralPath @($config,$vdi,$licenses.FullName,(Join-Path $root 'docs\START-HERE.txt')) -DestinationPath $zip
     Write-Output $zip

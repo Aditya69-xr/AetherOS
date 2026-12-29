@@ -152,7 +152,7 @@ impl Page {
         self.layout.get_mut().lines.clear();
     }
 
-    fn new(url: String, title: String, text: String) -> Self {
+    pub(super) fn new(url: String, title: String, text: String) -> Self {
         Self {
             url,
             title,
@@ -238,7 +238,10 @@ impl Page {
         let w = r.w - 212;
         let clip = c.clip;
         c.clip = clip.intersect(rect(x, y - 5, w, r.h - 110));
-        let host = if resolver == LAB {
+        let script = self.url == "aether://js";
+        let host = if script {
+            "JavaScript"
+        } else if resolver == LAB {
             "Aether network lab"
         } else {
             self.url[8..].split('/').next().unwrap_or("")
@@ -254,7 +257,9 @@ impl Page {
         c.text(
             x,
             y + 29,
-            &if resolver == LAB {
+            &if script {
+                String::from("Local execution    /    Isolated process")
+            } else if resolver == LAB {
                 String::from("Private switch    /    Native TCP    /    Unencrypted test data")
             } else if native(resolver) {
                 if details {
@@ -273,7 +278,15 @@ impl Page {
             DIM,
         );
         if details {
-            let lines = if resolver == LAB {
+            let lines = if script {
+                [
+                    "Micro QuickJS    /    One fresh context per command",
+                    "Ctrl + L    js 6*7    Enter",
+                    "No access to pages, files or networking",
+                    "Printable ASCII results up to 192 bytes",
+                    "Ctrl + I to return",
+                ]
+            } else if resolver == LAB {
                 [
                     "VirtualBox internal switch",
                     "Aether guest to Aether guest",
@@ -290,7 +303,7 @@ impl Page {
                         "DNS over HTTPS via Cloudflare"
                     },
                     "TLS 1.3 with certificate and hostname checks",
-                    "16 KiB body limit. No scripts or remote video.",
+                    "16 KiB body limit. No page scripts or remote video.",
                     "Ctrl + I to return",
                 ]
             } else {
@@ -336,7 +349,9 @@ impl Page {
         c.text(
             x,
             r.y + r.h - 29,
-            &if resolver == LAB {
+            &if script {
+                String::from("Ctrl + L    js 6*7    Enter     /     Ctrl + I    Details")
+            } else if resolver == LAB {
                 String::from(
                     "Ctrl + L    lab    Enter to request again     /     Ctrl + I    Inspect",
                 )

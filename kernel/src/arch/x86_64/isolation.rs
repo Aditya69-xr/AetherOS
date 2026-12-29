@@ -1,7 +1,9 @@
 //! Single-core scheduler for the embedded, integer-only acceptance executable.
-//! Only built-in workers can run. TLS has private x87/SSE state.
+//! Only built-in workers can run. TLS and JavaScript have private x87/SSE state.
 #[cfg(feature = "internet")]
 pub mod net;
+#[cfg(feature = "internet")]
+mod script;
 #[cfg(feature = "internet")]
 mod service;
 #[cfg(feature = "internet")]
@@ -458,6 +460,7 @@ pub(super) fn check(
     #[cfg(feature = "internet")]
     {
         tls::check(memory, offset, selectors)?;
+        script::check(memory, offset, selectors)?;
         net::check(memory, offset, selectors)?;
         // Exercise the actual parser, including the separate output page,
         // before allowing public traffic. check() verifies frame recovery.

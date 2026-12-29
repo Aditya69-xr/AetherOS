@@ -405,6 +405,26 @@ impl Client {
                         0
                     }
                 }
+                SCRIPT if (1..=96).contains(&arg) => {
+                    if self.enters == 0 {
+                        return Err("UI gesture");
+                    }
+                    self.enters -= 1;
+                    grant = None;
+                    let mut buf = Zeroizing::new([0u8; 96]);
+                    p.read_window(0, &mut buf[..arg as usize]);
+                    let source =
+                        core::str::from_utf8(&buf[..arg as usize]).map_err(|_| "UI encoding")?;
+                    let mut out = Zeroizing::new([0u8; 4096]);
+                    if let Some(len) =
+                        super::script::evaluate(b.memory, b.offset, b.selectors, source, &mut out)
+                    {
+                        p.send_window(&out[..len]);
+                        len as u64
+                    } else {
+                        u64::MAX
+                    }
+                }
                 ADDRESS | TEXT => {
                     if self.enters == 0 || arg > if op == ADDRESS { 96 } else { 8192 } {
                         return Err("UI gesture");
