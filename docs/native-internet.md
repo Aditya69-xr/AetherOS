@@ -29,11 +29,23 @@ Each resolver and origin connection runs rustls in its own ring 3 address space 
 
 The gx-net worker owns IPv4, ARP, TCP and socket buffers in a separate ring 3 address space for each connection. The kernel checks Ethernet addresses, IPs, fragmentation, lengths and ports on both ingress and egress. Only the current HTTPS flow and gateway ARP can pass. This depends on the default VirtualBox gateway MAC 52:54:00:12:35:00. The worker cannot access the NIC directly. The boot test deliberately terminates a worker on an invalid command and tests the next worker with an in-memory packet sink. The scheduler contains divide and debug exceptions, tested at boot. The segment and alignment exception gates have no direct injection test.
 
-A fresh user process checks the typed URL before a connection. The broker compares its returned hostname to the original authority. The TLS process rechecks the URL and constructs the DNS or origin request. The NIC driver, destination filter, message broker and final display copy run in the kernel. Desktop apps share a user process. There is no complete per-site renderer isolation. A compromised TCP process could disrupt the assigned connection or send arbitrary data to that endpoint. The resolver can observe hostnames. The network can observe IPs and TLS server names. Sites can see the public IP. No protection against host monitoring, saved VM memory, a malicious hypervisor or a privileged guest bug is claimed. Test captures under target are local artifacts and are excluded from the release.
+A fresh user process checks the typed URL before a connection. The broker compares its returned hostname to the original authority. The TLS process rechecks the URL and constructs the DNS or origin request. The NIC driver, destination filter, message broker and final display copy run in the kernel. Gxsink, Terminal and Notes have distinct user processes. There is no complete per-site renderer isolation. A compromised TCP process could disrupt the assigned connection or send arbitrary data to that endpoint. The resolver can observe hostnames. The network can observe IPs and TLS server names. Sites can see the public IP. No protection against host monitoring, saved VM memory, a malicious hypervisor or a privileged guest bug is claimed. Test captures under target are local artifacts and are excluded from the release.
 
 ## Desktop supervision
 
-In the native internet image, PID 22 runs the Gxsink interface, window rendering, input handling, terminal, the Calculator window and notes. They share a single address space. The offline desktop follows the earlier kernel path. The native supervisor maps a private 32 MiB non-executable heap and an 8 MiB transfer window. It copies bounded rectangles and events while the process is stopped. The desktop cannot map the framebuffer or NIC. The supervisor checks coordinates, limits calls per frame and rejects simultaneous network and video sessions. A valid address job with an Enter event allows one request in that frame. The broker binds the URL to the job. A compromised desktop could still substitute an address when handling a keypress or read another app's data.
+In the native internet image a common executable runs in three separate ring 3 address spaces. The kernel chooses the role, page tables and service permissions. Each process has its own clipboard, workspaces, input queue delivery, drawing buffers and allocator. The switch is between full foreground views. Cross-app tiling and shared clipboard are unavailable.
+
+| Shortcut | Process | Access |
+| --- | --- | --- |
+| Alt + G | Gxsink, PID 22 | Browser requests through the broker and local video. No terminal text service |
+| Alt + T | Terminal, PID 24 | Private RAM files, text service and Calculator. No browser operations |
+| Alt + N | Notes, PID 25 | Notes, Files and Calculator. No terminal or browser operations |
+
+Alt + F opens Files in the Notes process. Terminal's /tmp is local to Terminal. Its sample note names do not grant read access to Notes. Use Alt + N for note text. A switch parks the old process at a frame boundary. New input goes to the foreground process. Switching away from active network or video work cancels that work. Close Calculator before switching. The screen is repainted from the incoming app on resume.
+
+The test-only F9 shortcut in Notes and Terminal tries the browser request service. A denial should stop and restart just the calling app. The supervisor budgets faults separately and compares the freed frame count with the allocation delta for each process. Full reset checks the total free-frame count against the pre-session baseline.
+
+The offline desktop follows the earlier kernel path. The native supervisor maps a private 32 MiB non-executable heap and an 8 MiB transfer window. It copies bounded rectangles and events while the process is stopped. The desktop cannot map the framebuffer or NIC. The supervisor checks coordinates, limits calls per frame and rejects simultaneous network and video sessions. A valid address job with an Enter event allows one request in that frame. The broker binds the URL to the job. A compromised foreground app could spoof another view or see its own input. A compromised Gxsink could still substitute an address on Enter. This is not a trusted input or display path.
 
 ### Calculator isolation
 
@@ -43,7 +55,7 @@ The fault lab sends F10 with Calculator open. It requests a desktop-only navigat
 
 ### Reset and recovery
 
-Alt + P closes Gxsink. Ctrl + Shift + X in the privacy panel arms a full reset. Esc cancels. Enter discards unsaved work, including notes, browser state, clipboard, terminal sessions and RAM files. The supervisor revokes worker access, clears the display, wipes owned frames before releasing them and launches a fresh desktop. A crash also discards the session. Only two automatic crash restarts are allowed per boot. A confirmed session reset does not consume that allowance. The separate cancellation build reads back wiped frames before release, injects a desktop trap during playback and tests a request without a grant. These tests cannot rule out residual data on kernel stacks, in device memory or on the VM host.
+Alt + P opens the local privacy panel. When used inside Gxsink it also closes its tabs. A parked browser can retain tabs until a full reset. Clearing terminals and clipboard in the panel clears inactive processes on next resume. Ctrl + Shift + X in the privacy panel arms a full reset. Esc cancels. Enter discards unsaved work, including notes, browser state, clipboard, terminal sessions and RAM files. The supervisor revokes worker access, clears the display, wipes owned frames before releasing them and launches a fresh desktop. A crash discards the failed app state. Two automatic crash restarts are allowed per app per boot. A confirmed session reset does not consume that allowance. The separate cancellation build reads back wiped frames before release, injects a desktop trap during playback and tests a request without a grant. These tests cannot rule out residual data on kernel stacks, in device memory or on the VM host.
 
 ## Security and release gates
 
@@ -69,7 +81,7 @@ tail /tmp/demo
 forget
 ~~~
 
-The shell selects the requested file or note. For wc, head and tail it copies up to 8192 bytes into a new ring 3 address space. Worker 21 has a read-only input mapping, RX program, private non-executable stack and no device, file or network operations. Its only result is a tagged integer containing line and word counts and two line boundaries. The desktop bounds-checks the result before slicing the original text. A rejected result displays an error. Counts remain informational. The shell and volatile file operations share the user desktop. The final copy into the framebuffer stays privileged.
+The native shell selects a private RAM file and denies access to note contents. For wc, head and tail it copies up to 8192 bytes into a new ring 3 address space. Worker 21 has a read-only input mapping, RX program, private non-executable stack and no device, file or network operations. Its only result is a tagged integer containing line and word counts and two line boundaries. The desktop bounds-checks the result before slicing the original text. A rejected result displays an error. Counts remain informational. The shell and its volatile files share the Terminal process. The final copy into the framebuffer stays privileged.
 
 ## Privacy and connection cancellation
 
@@ -89,8 +101,8 @@ The VP8 decoder is pinned to 0.1.3. The build verifies the package digest and ad
 
 ## Validation on the preview
 
-* 85 Rust tests passed, including desktop mailbox mutations, parser mutations, DNS aliases, numeric and private address rejection, HTTP framing, clock validation, tab cancellation and the net command. Formatting and Clippy passed. The cached source checker matched 111 archives and 6499 packaged files.
-* EFI64 with Cloudflare and BIOS with Google each loaded example.com and the YouTube metadata inside the guest. The capture test requires exactly four outbound TLS connections for each two-page run and one for the bad-clock run. It checks frame recovery after each connection. The tests checked outbound TLS client names and ports, the paired resolver and site flows, no additional connections, and no request while typing an address. A deliberately advanced guest clock caused certificate rejection after only the resolver flow. The test restored the clock and disconnected diagnostic logging. Packet tests cover the guest adapter during the test window only.
+* 87 Rust tests passed, including desktop mailbox mutations, parser mutations, DNS aliases, numeric and private address rejection, HTTP framing, clock validation, tab cancellation and the net command. Formatting and Clippy passed. The cached source checker matched 111 archives and 6499 packaged files.
+* EFI64 with Cloudflare and BIOS with Google each loaded example.com and the YouTube metadata inside the guest. The capture test requires exactly four outbound TLS connections for each two-page run and one for the bad-clock run. It checks frame recovery after each connection. The capture validator parses complete single-record ClientHellos under [RFC 8446 section 4](https://www.rfc-editor.org/rfc/rfc8446.html#section-4). It checks the exact server name, TLS 1.3 version offer, permitted cipher suite identifiers, a single correctly framed key share with no reuse in the capture, absence of early data and pre-shared keys and distinct client random fields within a run. These tests do not assess entropy quality. The tests checked outbound TLS client names and ports, the paired resolver and site flows, no additional connections, and no request while typing an address. A deliberately advanced guest clock caused certificate rejection after only the resolver flow. The test restored the clock and disconnected diagnostic logging. Packet tests cover the guest adapter during the test window only.
 * The guest read its EFI loader and kernel file over AHCI after firmware handoff. The test compares both byte counts and CRC32 values against the local build. The extracted SSD VDI converted back to the exact generated SATA disk hash. A fresh boot loaded example.org with disconnected COM1 and disabled COM2. The portable bundle has no Python or Windows launcher.
 * In the earlier baseline the ordinary offline guest passed an empty capture test, private restart, desktop input and two restarts. A separate QEMU run measured 18.3 ms median and 21.4 ms p95 over 20 keys including capture at 1600 by 900. These are offline QEMU results. They do not measure native web latency or video performance.
 
@@ -111,6 +123,7 @@ Use the project's pinned toolchain on Windows. The TLS worker needs the pinned R
 .\dev.ps1 lint
 .\scripts\build-internet.ps1
 python -I -B -S tests/uefi_image.py
+python -I -B -S tests/capture_checks.py
 python -I -B -S tests/internet.py --uefi
 python -I -B -S tests/internet.py --google
 python -I -B -S tests/internet.py --uefi --expired

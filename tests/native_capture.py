@@ -27,9 +27,61 @@ def verify_diagnostics(raw):
     """Only public test sentinels. Never echo any matching data."""
     folded = raw.lower()
     for value in (b"example.com", b"example.org", b"youtube.com", b"jNQXAC9IVRw",
-                  b"alpha beta", b"/tmp/count", b"123-7", b"127.0.0.1", b"recovered"):
+                  b"private note sample", b"cat Build.txt", b"alpha beta", b"/tmp/count", b"123-7", b"127.0.0.1", b"recovered"):
         if value.lower() in folded:
             raise RuntimeError("private input in guest diagnostic output")
+
+
+def verify_hello(hello, name):
+    """Check complete, unfragmented guest ClientHellos against RFC 8446 section 4."""
+    def take(count):
+        nonlocal pos
+        end = pos + count
+        assert end <= len(hello), "short ClientHello"
+        field = hello[pos:end]
+        pos = end
+        return field
+
+    def number(width):
+        return int.from_bytes(take(width), "big")
+
+    pos = 0
+    assert number(1) == 1 and number(3) == len(hello) - 4
+    assert number(2) == 0x0303
+    random = bytes(take(32))
+    assert len(take(number(1))) <= 32
+    suites = take(number(2))
+    assert suites and len(suites) % 2 == 0
+    assert any(suite != 0xff for (suite,) in struct.iter_unpack(">H", suites))
+    for (suite,) in struct.iter_unpack(">H", suites):
+        assert suite in (0x1301, 0x1302, 0x1303, 0xff)
+    assert take(number(1)) == b"\0"
+    size = number(2)
+    assert size == len(hello) - pos
+    extensions = {}
+    while pos < len(hello):
+        kind = number(2)
+        assert kind not in extensions, "duplicate TLS extension"
+        extensions[kind] = take(number(2))
+    assert extensions.get(0) == struct.pack(">HBH", len(name)+3, 0, len(name)) + name
+    assert extensions.get(43) == b"\x02\x03\x04", "TLS 1.3 only"
+    assert not {41, 42}.intersection(extensions), "PSK or early data offered"
+    # The pinned client sends one fresh share per connection. This checks
+    # framing and reuse in this trace, not the mathematics of the key.
+    share = extensions.get(51, b"")
+    assert len(share) >= 7, "missing key share"
+    size, group, length = struct.unpack_from(">HHH", share)
+    assert size == len(share)-2 and length == len(share)-6
+    assert length == {23: 65, 24: 97, 29: 32}.get(group), "unexpected key share format"
+    return random, bytes(share[2:])
+
+
+def check_fresh(hello, name, randoms, shares):
+    random, share = verify_hello(hello, name)
+    assert random != bytes(32) and random not in randoms, "reused or blank client random"
+    assert share not in shares, "reused TLS key share"
+    randoms.add(random)
+    shares.add(share)
 
 
 def verify(raw, expired=False, google=False, cancel=False):
@@ -83,14 +135,16 @@ def verify(raw, expired=False, google=False, cancel=False):
                     held.add(key)
     assert len(connections) == len(expected)
     if cancel: assert len(held)==3
+    randoms, shares = set(), set()
     for index,(name, payload) in enumerate(zip(expected, connections.values())):
-        assert payload.startswith(b"\x16\x03")
+        assert payload[:3] in (b"\x16\x03\x01", b"\x16\x03\x03")
         size = int.from_bytes(payload[3:5], "big")
+        assert 0 < size <= 16384 and len(payload) >= 5+size
         if cancel and index<3:
             # The only payload permitted on a revoked flow is its ClientHello.
             assert len(payload)==5+size
         hello = payload[5:5+size]
-        assert hello[0] == 1 and b"\x00" + len(name).to_bytes(2, "big") + name in hello
+        check_fresh(hello, name, randoms, shares)
         assert all(value not in payload for value in (b"GET ", b"/dns-query?", b"jNQXAC9IVRw"))
     print("PASS", frames, "VM frames,", len(connections), "expected TLS flows, no other connections")
 

@@ -775,3 +775,41 @@ fn net_command_reports_transport_without_requesting_a_page() {
     assert!(!lines.iter().any(|s| s.0.contains("Windows")));
     assert!(d.take_request().is_none());
 }
+
+#[test]
+fn isolated_apps_request_switches_without_opening_foreign_windows() {
+    use Key::*;
+    let mut d = Desktop::new(1280, 800, Stats::default());
+    d.isolate(SHELL, SHELL);
+    for ws in &d.spaces {
+        assert_eq!(ws.order, [TERM]);
+    }
+    d.key(Alt(b'n'));
+    assert_eq!(d.take_switch(), EDITOR);
+    d.key(Alt(b'g'));
+    assert_eq!(d.take_switch(), WEB);
+    assert!(d.browser.is_none());
+    type_ascii(&mut d, "cat Build.txt");
+    d.key(Enter);
+    assert!(d.spaces[d.space]
+        .terminal
+        .pane()
+        .output
+        .iter()
+        .any(|line| line.0.contains("Private to Notes")));
+    let mut n = Desktop::new(1280, 800, Stats::default());
+    n.isolate(EDITOR, EDITOR);
+    n.key(Ctrl(b'a'));
+    type_ascii(&mut n, "local content");
+    n.key(Alt(b't'));
+    assert_eq!(n.take_switch(), SHELL);
+    n.resume_app(EDITOR);
+    assert_eq!(n.spaces[n.space].note.text, "local content");
+    assert!(n.spaces.iter().all(|ws| !ws.order.contains(&TERM)));
+    let mut web = Desktop::new(1280, 800, Stats::default());
+    web.isolate(WEB, WEB);
+    web.key(Alt(b'w'));
+    assert_eq!(web.take_switch(), SHELL);
+    web.resume_app(WEB);
+    assert!(web.browser.is_some());
+}

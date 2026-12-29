@@ -14,11 +14,13 @@ Use Ctrl + I for connection details. Ctrl + D on a single start tab
 switches Cloudflare and Google encrypted DNS before opening a page.
 Press Alt + W to close the browser. Alt + C opens Calculator. Type
 123-7 and press Enter to see 116. Esc closes it and discards its state.
-Alt + T opens Terminal. Enter net
-to see the network profile and connection status without sending traffic.
+Alt + T opens Terminal, Alt + N opens Notes and Alt + G opens Gxsink.
+One app is in the foreground at a time. Inactive apps pause. Each has
+its own clipboard. Terminal cannot read Notes. Files opens with Notes.
+Enter net in Terminal to see its access limits.
 Try echo alpha beta > /tmp/demo, followed by wc /tmp/demo. The wc,
 head and tail tools process the selected text in a separate guest process.
-Alt + P closes Gxsink and opens privacy controls. To discard the entire
+Alt + P opens privacy controls and closes the current browser view. To discard the entire
 desktop session, press Ctrl + Shift + X there and confirm with Enter.
 Esc cancels. A reset discards all unsaved work, notes and RAM files.
 A desktop crash can also discard this work.
@@ -26,8 +28,9 @@ Right Ctrl releases input on the tested Windows setup.
 
 Aether implements guest networking itself. No host reader, Python service
 or serial bridge is required. VirtualBox provides virtual hardware and NAT.
-The desktop, Calculator logic, TCP and TLS run in separate user processes.
-Gxsink, Notes and Terminal share the desktop. Device drivers and display output run in the kernel.
+Gxsink, Notes, Terminal, Calculator logic, TCP and TLS have separate
+address spaces. Files shares Notes. Drivers and display output run in
+the kernel. A foreground app can see the keys you type into it.
 The TLS port is experimental and relies on CPU entropy.
 The SATA test reads both GPT and FAT copies, the EFI loader and the kernel.
 Only use public test data. No passwords, personal files or sensitive browsing.

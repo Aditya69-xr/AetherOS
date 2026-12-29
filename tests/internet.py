@@ -1,6 +1,8 @@
 """Two live guest navigations. No Windows networking helper or COM2."""
 import os
 import sys
+if set(sys.argv[1:]).difference(('--uefi', '--expired', '--google', '--cancel')):
+    raise SystemExit("Unknown internet test option")
 uefi="--uefi" in sys.argv
 expired="--expired" in sys.argv
 google="--google" in sys.argv
@@ -26,7 +28,14 @@ trace=out/"traffic.pcap"
 subprocess.run(["powershell.exe","-NoProfile","-File",root/"scripts/virtualbox.ps1","-Internet","-PrepareOnly",*(["-Uefi"] if uefi else []),*(["-CancelLab"] if cancel else [])],check=True,env={k:v for k,v in os.environ.items() if k.upper()!="PSMODULEPATH"})
 vm=str(uuid.UUID((root/"virtual-machines"/name/"machine.id").read_text().strip()))
 def manage(cmd,*args):
-    return subprocess.run([exe,cmd,vm,*args],text=True,stdout=subprocess.PIPE,check=True,timeout=90).stdout
+    for attempt in range(10):
+        result=subprocess.run([exe,cmd,vm,*args],text=True,capture_output=True,timeout=90)
+        if result.returncode == 0:
+            return result.stdout
+        if cmd != "modifyvm" or "already locked" not in result.stderr or attempt == 9:
+            sys.stderr.write(result.stderr)
+            result.check_returncode()
+        time.sleep(.5)
 def wait(token,count=1):
     end=time.monotonic()+46
     while time.monotonic()<end:
@@ -47,6 +56,10 @@ def control(*args):
 info=manage("showvminfo","--machinereadable").splitlines()
 if 'VMState="poweroff"' not in info or 'uart2="off"' not in info:
     raise RuntimeError("Dedicated cold guest required")
+firmware = 'EFI64' if uefi else 'BIOS'
+if f'firmware="{firmware}"' not in info:
+    raise RuntimeError("Unexpected guest firmware")
+print("Testing", firmware, "Google" if google else "Cloudflare", flush=True)
 started=False
 try:
     manage("modifyvm","--uartmode1","file",log,"--nic-trace-file1",trace,"--nic-trace1","on")
@@ -136,6 +149,31 @@ try:
             if b"UI_REAP_OK" in log.read_bytes():
                 raise RuntimeError("calculator stopped desktop")
             print("PASS calculator lifecycle and desktop survival",flush=True)
+            def activate(scan,pid):
+                token=f"APP_ACTIVE {pid}".encode()
+                before=log.read_bytes().count(token)
+                control("keyboardputscancode","38",scan,format(int(scan,16)+128,"02x"),"b8")
+                wait(token,before+1)
+            activate("31",25)
+            control("keyboardputscancode","1d","1e","9e","9d")
+            control("keyboardputstring","private note sample")
+            control("screenshotpng",out/"notes.png")
+            activate("14",24)
+            control("keyboardputstring","cat Build.txt")
+            control("keyboardputscancode","1c","9c")
+            control("screenshotpng",out/"boundary.png")
+            if cancel:
+                def deny(pid,count):
+                    token=f"APP_ACTIVE {pid}".encode()
+                    before=log.read_bytes().count(token)
+                    control("keyboardputscancode","43","c3")
+                    wait(b"UI_REAP_OK UI denied",count)
+                    wait(token,before+1)
+                deny(24,1)
+                activate("31",25)
+                control("screenshotpng",out/"survived.png")
+                deny(25,2)
+            print("PASS foreground process switching",flush=True)
         if cancel:
             # A test-only F12 faults the user desktop during a live VP8 session.
             control("keyboardputscancode","38","22","a2","b8")
@@ -176,14 +214,24 @@ try:
                 wait(b"UI_RESET_OK",n)
                 wait(b"AETHER_READY",initial+n)
             events=log.read_bytes()
-            if (events.count(b"UI_RING3_OK")!=initial+2 or events.count(b"UI_REAP_OK")!=initial-1
+            if (events.count(b"UI_RING3_OK")!=initial+2 or events.count(b"UI_REAP_OK")!=(4 if cancel else 0)
                     or events.count(b"NATIVE_HTTPS_OK")!=2):
                 raise RuntimeError("unexpected restart or navigation")
             control("screenshotpng",out/"reset.png")
             print("PASS cancelled reset and two confirmed fresh desktops",flush=True)
 finally:
-    if started and 'VMState="running"' in manage("showvminfo","--machinereadable"):
-        manage("controlvm","poweroff")
+    if started:
+        # A busy VBox server can briefly return incomplete machine info.
+        for attempt in range(30):
+            state=manage("showvminfo","--machinereadable").splitlines()
+            if 'VMState="poweroff"' in state:
+                break
+            if 'VMState="running"' in state:
+                manage("controlvm","poweroff")
+                break
+            time.sleep(.5)
+        else:
+            raise RuntimeError("Cannot confirm the test VM stopped")
     if expired:
         manage("modifyvm","--firmware-system-time-offset","0")
     manage("modifyvm","--uartmode1","disconnected","--nic-trace1","off","--nic-trace-file1","")

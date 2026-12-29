@@ -68,7 +68,7 @@ fn export(pixels: &[u32], width: usize, rect: [usize; 4]) {
 #[no_mangle]
 #[link_section = ".text._start"]
 pub extern "C" fn _start(ptr: usize, len: usize) -> ! {
-    assert_eq!(len, 32);
+    assert_eq!(len, 40);
     // SAFETY: loader provides a private heap, read-only record and a page
     // aligned mailbox. No user references to the mailbox span a syscall.
     let init = unsafe {
@@ -87,7 +87,7 @@ pub extern "C" fn _start(ptr: usize, len: usize) -> ! {
     let mut desk = Desktop::new(w as i32, h as i32, stats);
     let rtc = get64(init, 24);
     desk.set_clock((rtc != 0).then_some(rtc), 0);
-    desk.enable_reader(desktop::NATIVE);
+    desk.isolate(get(init, 32), get(init, 36));
     let mut keyboard = Keyboard::default();
     let mut mouse = Mouse::default();
     let mut video = vec![0u32; 320 * 180];
@@ -118,6 +118,8 @@ pub extern "C" fn _start(ptr: usize, len: usize) -> ! {
         for (i, n) in desk.pending_ids().iter().enumerate() {
             put(&mut buf, 36 + 4 * i, *n);
         }
+        put(&mut buf, 52, desk.take_switch());
+        put(&mut buf, 56, desk.take_clear() as u32);
         // SAFETY: these two copies transfer a single page to the dedicated mailbox.
         unsafe {
             core::ptr::copy_nonoverlapping(buf.as_ptr(), mailbox, 4096);
@@ -160,6 +162,12 @@ pub extern "C" fn _start(ptr: usize, len: usize) -> ! {
             }
             desk.publish_video(&mut video);
         }
+        if flags & CLEAR_LOCAL != 0 {
+            desk.clear_local()
+        }
+        if flags & RESUMED != 0 {
+            desk.resume_app(get(&buf, EVENT_BASE));
+        }
         if flags & LOST != 0 {
             keyboard = Keyboard::default();
             mouse = Mouse::default();
@@ -173,6 +181,12 @@ pub extern "C" fn _start(ptr: usize, len: usize) -> ! {
                     desk.motion(event);
                 }
             } else {
+                #[cfg(feature = "fault-lab")]
+                if b == 0x43 {
+                    // F9 in the offline apps must fail at the syscall gate.
+                    call(REQUEST, 1);
+                    panic!()
+                }
                 #[cfg(feature = "fault-lab")]
                 if b == 0x44 {
                     let _ = calculator(255);

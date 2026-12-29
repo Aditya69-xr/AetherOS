@@ -1,5 +1,5 @@
 //! Kernel side of the native desktop protocol. Only the kernel drives the NIC,
-//! input hardware and scanout. All user buffers are copied while PID 22 is stopped.
+//! input hardware and scanout. All user buffers are copied while the foreground app is stopped.
 use super::{service::Process, video::Video, Exit};
 use crate::{
     devices,
@@ -195,6 +195,11 @@ impl Calculator {
     }
 }
 struct Client {
+    role: u32,
+    target: u32,
+    clear: bool,
+    notify: bool,
+    received: bool,
     calculator: Calculator,
     process: Process,
     desk: Portal,
@@ -207,8 +212,16 @@ struct Client {
 }
 
 impl Client {
-    fn start(b: &mut Broker<'_>, size: (usize, usize), rtc: Option<u64>) -> Result<Self> {
-        let mut data = [0u8; 32];
+    fn start(
+        b: &mut Broker<'_>,
+        size: (usize, usize),
+        rtc: Option<u64>,
+        role: u32,
+        target: u32,
+    ) -> Result<Self> {
+        let mut data = [0u8; 40];
+        put(&mut data, 32, role);
+        put(&mut data, 36, target);
         put(&mut data, 0, size.0 as u32);
         put(&mut data, 4, size.1 as u32);
         put64(&mut data, 8, b.memory.usable as u64);
@@ -223,12 +236,17 @@ impl Client {
             b.offset,
             b.selectors,
             &data,
-            22,
+            u64::from(role),
             include_bytes!(env!("AETHER_UI")),
             0,
         )?;
         Ok(Self {
             process,
+            role,
+            target: 0,
+            clear: false,
+            notify: false,
+            received: false,
             calculator: Calculator::default(),
             desk: Portal {
                 status: "Idle",
@@ -243,7 +261,7 @@ impl Client {
         })
     }
 
-    fn input(&mut self) -> Result<()> {
+    fn input(&mut self, resume: u32) -> Result<()> {
         let mut buf = [0; 4096];
         let now = devices::ticks() / 100;
         put64(&mut buf, 0, now);
@@ -256,6 +274,15 @@ impl Client {
             self.next_sync = now + 30;
         }
         let mut flags = 0;
+        if resume != 0 {
+            flags |= RESUMED | LOST;
+            put(&mut buf, EVENT_BASE, resume);
+            self.keyboard = Keyboard::default();
+            self.reset_armed = false;
+        }
+        if core::mem::take(&mut self.clear) {
+            flags |= CLEAR_LOCAL
+        }
         if let Some((id, reply)) = self.desk.reply.take() {
             if reply.len() > 4096 || self.desk.published {
                 return Err("UI reply");
@@ -292,7 +319,7 @@ impl Client {
         self.enters = 0;
         self.reset_confirmed = false;
         let mut count = 0;
-        for i in 0..MAX_INPUT {
+        for i in 0..if resume == 0 { MAX_INPUT } else { 0 } {
             let Some((aux, value)) = devices::pop() else {
                 break;
             };
@@ -308,7 +335,13 @@ impl Client {
             buf[EVENT_BASE + 2 * i] = aux as u8;
             buf[EVENT_BASE + 2 * i + 1] = value;
             count += 1;
+            // Deliver only one key press or one mouse byte at a time. A
+            // switch never forwards a batch of subsequent typing to the old app.
+            if aux || value < 128 {
+                break;
+            }
         }
+        self.received = count != 0;
         put(&mut buf, 24, count);
         put(&mut buf, 28, flags);
         self.process.mailbox().copy_from_slice(&buf);
@@ -327,6 +360,7 @@ impl Client {
                 // A clean reset consumes a hardware confirmation. A process
                 // cannot opt out of the crash budget just by returning zero.
                 Some(Exit::Code(0)) if self.reset_confirmed => return Ok(None),
+                Some(Exit::Denied) => return Err("UI denied"),
                 Some(Exit::Budget) => return Err("UI timer"),
                 Some(Exit::Trap(_)) => return Err("UI trap"),
                 Some(Exit::Fault(_, _)) => return Err("UI fault"),
@@ -341,6 +375,20 @@ impl Client {
                     {
                         return Err("UI mixed session");
                     }
+                    let target = get(p.mailbox(), 52);
+                    let busy = state.video.is_some() || state.ids != [0; 4];
+                    if (self.role != WEB && busy)
+                        || (target != 0
+                            && (!self.received
+                                || busy
+                                || self.calculator.0.is_some()
+                                || !matches!(target, WEB | SHELL | EDITOR | FILE_VIEW)
+                                || app_role(target) == self.role))
+                    {
+                        return Err("UI role");
+                    }
+                    self.target = target;
+                    self.notify = self.received && get(p.mailbox(), 56) == 1;
                     self.desk.sync(&state);
                     return Ok(Some(state));
                 }
@@ -399,6 +447,22 @@ impl Client {
     }
 }
 
+fn app_role(target: u32) -> u32 {
+    if target == FILE_VIEW {
+        EDITOR
+    } else {
+        target
+    }
+}
+fn slot(role: u32) -> usize {
+    match role {
+        WEB => 0,
+        SHELL => 1,
+        EDITOR => 2,
+        _ => unreachable!(),
+    }
+}
+
 pub fn run(
     mut broker: Broker<'_>,
     mut net: Reader,
@@ -409,10 +473,26 @@ pub fn run(
     let (w, h) = size;
     let mut image = vec![0u32; w * h];
     let mut video = Video::default();
-    let mut attempts = 0;
+    let mut attempts = [0u8; 3];
+    let baseline = broker.memory.free();
+    let mut parked: [Option<Client>; 3] = core::array::from_fn(|_| None);
+    let mut target = WEB;
+    let mut announce = true;
     loop {
-        let mut client = Client::start(&mut broker, size, crate::arch::x86_64::rtc::read().or(rtc))
-            .unwrap_or_else(|e| crate::fail(e));
+        let role = app_role(target);
+        let mut client = if let Some(mut saved) = parked[slot(role)].take() {
+            saved.input(target).unwrap_or_else(|e| crate::fail(e));
+            saved
+        } else {
+            Client::start(
+                &mut broker,
+                size,
+                crate::arch::x86_64::rtc::read().or(rtc),
+                role,
+                target,
+            )
+            .unwrap_or_else(|e| crate::fail(e))
+        };
         let mut old = None;
         let reason = loop {
             let state = match client.frame(&mut broker) {
@@ -420,6 +500,11 @@ pub fn run(
                 Ok(None) => break None,
                 Err(e) => break Some(e),
             };
+            if client.notify {
+                for saved in parked.iter_mut().flatten() {
+                    saved.clear = true;
+                }
+            }
             let [x, y, dx, dy] = state.rect;
             if old.is_none() && state.rect != [0, 0, w, h] {
                 break Some("UI initial damage");
@@ -436,6 +521,10 @@ pub fn run(
                 screen.present(&image, old, state.cursor);
             }
             if old.is_none() {
+                let _ = writeln!(Serial, "APP_ACTIVE {role}");
+            }
+            if old.is_none() && announce {
+                announce = false;
                 let _ = writeln!(
                     Serial,
                     "UI_RING3_OK heap={}\nDESKTOP_OK\nAETHER_READY",
@@ -451,14 +540,24 @@ pub fn run(
                 broker.offset,
                 broker.selectors,
             );
+            if client.target != 0 {
+                break Some("switch");
+            }
             if client.desk.reply.is_none() && !client.desk.published {
                 devices::sleep();
             }
-            if let Err(e) = client.input() {
+            if let Err(e) = client.input(0) {
                 break Some(e);
             }
         };
-        // Close dependencies before their parent, in reverse allocation order.
+        // Only the foreground client runs. Inactive clients stop on FRAME
+        // without a live network capability, decoder or calculator.
+        if reason == Some("switch") {
+            target = core::mem::take(&mut client.target);
+            parked[slot(role)] = Some(client);
+            continue;
+        }
+        // Close dependencies before their parent.
         client.calculator.close(&mut broker);
         net.revoke(&mut broker);
         client.desk.movie = None;
@@ -470,11 +569,27 @@ pub fn run(
         }
         if let Some(failure) = reason {
             let _ = writeln!(Serial, "UI_REAP_OK {failure}");
-            attempts += 1;
-            if attempts > 2 {
+            if role == WEB {
+                announce = true
+            }
+            target = role;
+            attempts[slot(role)] += 1;
+            if attempts[slot(role)] > 2 {
                 crate::fail("UI restart limit");
             }
         } else {
+            for app in &mut parked {
+                if let Some(saved) = app.take() {
+                    if !saved.process.reap(broker.memory) {
+                        crate::fail("parked frame leak")
+                    }
+                }
+            }
+            if broker.memory.free() != baseline {
+                crate::fail("session frame leak")
+            }
+            target = WEB;
+            announce = true;
             let _ = writeln!(Serial, "UI_RESET_OK");
         }
         while devices::pop().is_some() {}

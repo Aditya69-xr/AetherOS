@@ -127,21 +127,23 @@ fn ahci(r: &Region, a: &Arena) -> Result<()> {
     r.put(0x118, r.get(0x118) | 16);
     r.wait(0x120, 0x88, 0)?;
     r.put(0x118, r.get(0x118) | 1);
-    access(a, |op, lba| {
+    let issue = |command: u32, write: u32, transfer: u32, lba: u32| -> Result<()> {
         // DMA EXT uses one PRDT entry. FLUSH CACHE EXT has no payload.
-        let (command, write, transfer) = match op {
-            Op::Read => (0x25, 0, 1),
-            #[cfg(feature = "journal-lab")]
-            Op::Write => (0x35, 1, 1),
-            #[cfg(feature = "journal-lab")]
-            Op::Flush => (0xea, 0, 0),
-        };
         d.put(0, 5 | (write << 6) | (transfer << 16));
         d.put(2048, (command << 16) | 0x8027);
-        d.put(2060, transfer);
+        d.put(2060, if command == 0xec { 0 } else { transfer });
         r.wait(0x120, 0x88, 0)?;
         d.put(4, 0);
-        d.put(2052, if transfer == 0 { 0 } else { 0x40000000 | lba });
+        // LBA48 splits the low and high three-byte fields across FIS words.
+        d.put(
+            2052,
+            if transfer == 0 || command == 0xec {
+                0
+            } else {
+                0x40000000 | (lba & 0xffffff)
+            },
+        );
+        d.put(2056, lba >> 24);
         r.put(0x110, u32::MAX);
         fence(Ordering::Release);
         r.put(0x138, 1);
@@ -151,6 +153,33 @@ fn ahci(r: &Region, a: &Arena) -> Result<()> {
             return Err("AHCI command");
         }
         Ok(())
+    };
+    #[cfg(not(feature = "internet"))]
+    let sectors = {
+        issue(0xec, 0, 1, 0)?;
+        // IDENTIFY DEVICE words 83, 100..103 and 106. The driver only
+        // addresses 512-byte logical sectors and at most u32::MAX blocks.
+        let word83 = d.get(DATA + 164) >> 16;
+        let word106 = d.get(DATA + 212) & 0xffff;
+        if word83 & 0xc400 != 0x4400
+            || d.get(DATA + 204) != 0
+            || (word106 & 0xc000 == 0x4000 && word106 & 0x1000 != 0)
+        {
+            return Err("AHCI format");
+        }
+        d.get(DATA + 200)
+    };
+    #[cfg(feature = "internet")]
+    let sectors = 131072;
+    access(a, sectors, |op, lba| {
+        let (command, write, transfer) = match op {
+            Op::Read => (0x25, 0, 1),
+            #[cfg(feature = "journal-lab")]
+            Op::Write => (0x35, 1, 1),
+            #[cfg(feature = "journal-lab")]
+            Op::Flush => (0xea, 0, 0),
+        };
+        issue(command, write, transfer, lba)
     })
 }
 fn nvme(r: &Region, a: &Arena) -> Result<()> {
@@ -199,8 +228,8 @@ fn nvme(r: &Region, a: &Arena) -> Result<()> {
     let format = d.get(DATA + 24);
     let active = (format >> 16) & 255;
     let index = (active & 15) | ((active >> 1) & 48);
-    if d.get(DATA) != LAB_SECTORS
-        || d.get(DATA + 4) != 0
+    let sectors = d.get(DATA);
+    if d.get(DATA + 4) != 0
         || active & 0x90 != 0
         || index > ((format >> 8) & 255)
         || d.get(DATA + 128 + index as usize * 4) & 0xffffff != 0x090000
@@ -210,7 +239,7 @@ fn nvme(r: &Region, a: &Arena) -> Result<()> {
     submit(0, 1, 5, 0, a.phys + 12288, 0x70001, 1)?;
     submit(0, 2, 1, 0, a.phys + 8192, 0x70001, 0x10001)?;
     let mut slot = 0;
-    access(a, |op, lba| {
+    access(a, sectors, |op, lba| {
         let (cmd, ptr) = match op {
             Op::Read => (2, data),
             #[cfg(feature = "journal-lab")]
@@ -223,13 +252,21 @@ fn nvme(r: &Region, a: &Arena) -> Result<()> {
         Ok(())
     })
 }
-fn access(a: &Arena, mut command: impl FnMut(Op, u32) -> Result<()>) -> Result<()> {
-    verify(a, |lba| command(Op::Read, lba))?;
+fn access(a: &Arena, sectors: u32, mut command: impl FnMut(Op, u32) -> Result<()>) -> Result<()> {
+    if sectors < LAB_SECTORS
+        || (sectors != LAB_SECTORS && sectors < 2048 + 4096 + 33)
+        || (cfg!(feature = "journal-lab") && sectors != LAB_SECTORS)
+    {
+        return Err("storage capacity");
+    }
+    #[cfg(not(feature = "internet"))]
+    let _ = writeln!(Serial, "STORAGE_SECTORS {sectors}");
+    verify(a, sectors, |lba| command(Op::Read, lba))?;
     #[cfg(feature = "journal-lab")]
     journal::run(a, command)?;
     Ok(())
 }
-// Geometry is fixed by the build profile. Filesystem offsets are constrained
+// Keep the ESP fixed and bind both GPT headers to device capacity. Filesystem offsets are constrained
 // to the validated ESP and the DMA buffer never comes from disk metadata.
 #[cfg(feature = "journal-lab")]
 use journal::valid_tail;
@@ -237,11 +274,15 @@ use journal::valid_tail;
 fn valid_tail(t: &[u8]) -> bool {
     t.iter().all(|&x| x == 0)
 }
-fn verify(a: &Arena, mut submit: impl FnMut(u32) -> Result<()>) -> Result<()> {
+fn verify(a: &Arena, sectors: u32, mut submit: impl FnMut(u32) -> Result<()>) -> Result<()> {
     let (last, esp, count) = if cfg!(feature = "internet") {
         (131071u32, 2048u32, 8192u32)
     } else {
-        (LAB_SECTORS - 1, 34, 4096)
+        (
+            sectors - 1,
+            if sectors == LAB_SECTORS { 34 } else { 2048 },
+            4096,
+        )
     };
     let mut read = |lba: u32| -> Result<[u8; 512]> {
         if lba > last {

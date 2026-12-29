@@ -5,10 +5,14 @@ import subprocess
 import tempfile
 import time
 import sys
+if set(sys.argv[1:]).difference(('--large', '--audio', '--bad-fat', '--bad-mirror')):
+    raise SystemExit("Unknown storage test option")
 import struct
 from zlib import crc32
 import runpy
 audio="--audio" in sys.argv
+large="--large" in sys.argv
+sectors=1 << 30 if large else 4224
 negative="--bad-mirror" in sys.argv
 bad_fat="--bad-fat" in sys.argv
 if negative and bad_fat:
@@ -26,6 +30,48 @@ firmware=(qemu/"share/edk2-x86_64-code.fd").read_bytes()
 folder=Path(tempfile.mkdtemp(dir=base))
 print(folder,flush=True)
 (folder/"uefi.fd").write_bytes(firmware.rjust(4*1024*1024,b"\xff"))
+def large_fixture(disk, payload):
+    """Create a 512 GiB sparse test file. No caller-selected device paths."""
+    last = sectors - 1
+    esp = 2048
+    front = bytearray((esp+4096)*512)
+    front[:512] = payload[:512]
+    struct.pack_into("<I", front, 458, last)
+    front[esp*512:] = payload[34*512:4130*512]
+    struct.pack_into("<I", front, esp*512+28, esp)
+    table = payload[1024:34*512]
+    struct.pack_into("<QQ", table, 32, esp, esp+4095)
+    front[1024:34*512] = table
+    for current, mirror, start in [(1,last,2), (last,1,last-32)]:
+        h = payload[512:1024] if current == 1 else payload[-512:]
+        struct.pack_into("<I", h, 16, 0)
+        struct.pack_into("<QQQQ", h, 24, current, mirror, 34, last-33)
+        struct.pack_into("<Q", h, 72, start)
+        struct.pack_into("<I", h, 88, crc32(table))
+        struct.pack_into("<I", h, 16, crc32(h[:92]))
+        if current == 1:
+            front[512:1024] = h
+        else:
+            tail = table + h
+    (folder/"front.bin").write_bytes(front)
+    (folder/"tail.bin").write_bytes(tail)
+    # Concatenate binary images. qemu-io write -s on Windows may translate
+    # CRLF bytes inside the EFI payload, silently corrupting boot files.
+    gap = sectors*512-len(front)-len(tail)
+    tool = qemu/"qemu-img.exe"
+    subprocess.run([tool,"create","-q","-f","qcow2","gap.qcow2",str(gap)],
+                   cwd=folder,check=True)
+    subprocess.run([tool,"convert","-O","qcow2","front.bin","gap.qcow2","tail.bin",disk.name],
+                   cwd=folder,check=True)
+    for part,offset in [("front",0),("tail",last-32)]:
+        expected=(folder/(part+".bin")).read_bytes()
+        subprocess.run([tool,"dd","-f","qcow2","-O","raw","if="+disk.name,"of=verify.raw",
+                        "bs=512",f"skip={offset}",f"count={offset+len(expected)//512}"],
+                       cwd=folder,check=True)
+        if (folder/"verify.raw").read_bytes()!=expected:
+            raise RuntimeError("incorrect disk bytes at "+part)
+
+
 for mode,devices in [
     ("AHCI",["-device","ich9-ahci,id=ssd,addr=05.0","-device","ide-hd,drive=test,bus=ssd.0"]),
     ("NVME",["-device","nvme,drive=test,serial=AETHERLAB,addr=05.0"]),
@@ -42,10 +88,18 @@ for mode,devices in [
         # Change only a high unused entry in the second FAT. The boot files
         # remain readable, so the guest must detect the mismatch independently.
         payload[(34+1+6)*512+3000]^=1
-    disk.write_bytes(payload)
+    if large:
+        disk=disk.with_suffix(".qcow2")
+        large_fixture(disk,payload)
+    else:
+        disk.write_bytes(payload)
+        if disk.read_bytes()!=payload:
+            raise RuntimeError("disk seed")
+    before=hashlib.sha256(disk.read_bytes()).digest()
+    fmt="qcow2" if large else "raw"
     cmd=[qemu/"qemu-system-x86_64.exe","-machine","pc,accel=tcg","-cpu","max","-m","4096","-smp","1",
          "-display","none","-vga","none","-device","VGA,vgamem_mb=4,xres=1280,yres=800","-nic","none","-monitor","none","-no-reboot",
-         "-serial","file:"+log.name,"-bios","uefi.fd","-drive","file="+disk.name+",if=none,id=test,format=raw,snapshot=on",*devices]
+         "-serial","file:"+log.name,"-bios","uefi.fd","-drive","file="+disk.name+",if=none,id=test,format="+fmt+",snapshot=on",*devices]
     wav=folder/(mode+".wav")
     if audio:
         cmd[cmd.index("-monitor")+1]="stdio"
@@ -56,7 +110,7 @@ for mode,devices in [
             deadline=time.monotonic()+120
             while time.monotonic()<deadline and proc.poll() is None:
                 data=log.read_bytes() if log.exists() else b""
-                if b"AETHER_READY" in data or b"AETHER_FAIL" in data:
+                if b"No bootable option" in data or b"AETHER_READY" in data or b"AETHER_FAIL" in data:
                     break
                 time.sleep(.2)
         finally:
@@ -67,15 +121,18 @@ for mode,devices in [
                     proc.terminate()
             proc.wait(timeout=10)
     data=log.read_bytes() if log.exists() else b""
-    if disk.read_bytes()!=payload or source.read_bytes()!=image:
+    if hashlib.sha256(disk.read_bytes()).digest()!=before or source.read_bytes()!=image:
         raise RuntimeError("disk file changed")
+    if f"STORAGE_SECTORS {sectors}".encode() not in data.splitlines():
+        raise RuntimeError(("device size mismatch",mode,data[-500:]))
+    print("PASS",mode,"detected",sectors,"sectors")
     if negative:
-        if b"AETHER_FAIL GPT identity" not in data or b"AETHER_READY" in data:
+        if b"AETHER_FAIL GPT identity" not in data or b"AETHER_READY" in data or b"AUDIO_DMA_OK" in data:
             raise RuntimeError(("mirror mismatch was not rejected",mode,data[-350:]))
         print("PASS",mode,"rejected inconsistent GPT identity")
         continue
     if bad_fat:
-        if b"AETHER_FAIL FAT mirrors" not in data or b"AETHER_READY" in data:
+        if b"AETHER_FAIL FAT mirrors" not in data or b"AETHER_READY" in data or b"AUDIO_DMA_OK" in data:
             raise RuntimeError(("FAT mismatch was not rejected",mode,data[-350:]))
         print("PASS",mode,"rejected divergent FAT")
         continue

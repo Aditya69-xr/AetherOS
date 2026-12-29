@@ -8,6 +8,10 @@ function Invoke-PortableCheck {
     if ($LASTEXITCODE) {throw "VirtualBox check failed for $($args[0])"}
 }
 $zip=Get-Content "$root\target\portable.log" -Tail 1
+if($VirtualSSD){
+    python -I -B -S "$root\tests\portable_privacy.py" $zip
+    if($LASTEXITCODE){throw 'Portable guest archive check failed'}
+}
 $dir=Join-Path $root ('target\verify-portable-'+[guid]::NewGuid())
 Expand-Archive -LiteralPath $zip -DestinationPath $dir
 $config=(Get-ChildItem -LiteralPath $dir -Filter '*.vbox').FullName

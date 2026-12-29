@@ -164,7 +164,7 @@ impl Task {
                     None
                 } // getpid
                 20 if self.pid == 23 => Some(Exit::Service),
-                16..=20 if self.pid == 22 => Some(Exit::Service),
+                _ if aether_memory::ui::app_service(self.pid, ctx.ax) => Some(Exit::Service),
                 15 if self.pid == 20 => Some(Exit::Service),
                 12..=14 if self.pid == 19 => Some(Exit::Service),
                 9..=11 if self.pid == 18 => Some(Exit::Service),
@@ -175,7 +175,7 @@ impl Task {
                 super::devices::user_tick();
                 self.slices += 1;
                 let limit = match self.pid {
-                    22 => 200,
+                    22 | 24 | 25 => 200,
                     18..=20 => 50,
                     _ => 3,
                 };

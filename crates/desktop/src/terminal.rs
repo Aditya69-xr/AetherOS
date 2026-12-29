@@ -530,6 +530,13 @@ impl Desktop {
                 p.scroll = 0;
                 p.quiet = true
             }
+            "net" if self.role == SHELL => {
+                p.push("Terminal has no network permission.".into(), MINT);
+                p.push(
+                    "Alt + G opens Gxsink. Ctrl + I inspects the connection.".into(),
+                    TEXT,
+                );
+            }
             "net" => match self.resolver {
                 Some(r) if reader::native(r) => {
                     p.push("Aether IPv4 TCP / PCnet / TLS 1.3".into(), MINT);
@@ -599,6 +606,10 @@ impl Desktop {
                         }
                     }
                 } else {
+                    if self.role == SHELL {
+                        p.push("Private to Notes. Press Alt + N to open it.".into(), GOLD);
+                        return;
+                    }
                     let name = name.strip_prefix("/notes/").unwrap_or(name);
                     let Some(i) = SPACES
                         .iter()

@@ -151,7 +151,11 @@ pub enum Damage {
     Region(Rect),
     Full,
 }
+use aether_memory::ui::{EDITOR, FILE_VIEW, SHELL, WEB};
 pub struct Desktop {
+    role: u32,
+    switch: u32,
+    notify_clear: bool,
     canvas: Canvas,
     background: Vec<u32>,
     lower: Vec<u32>,
@@ -202,6 +206,9 @@ impl Desktop {
         let mut background = alloc::vec![0;(w*h) as usize];
         wallpaper(w, h, 0, &mut background);
         Self {
+            role: 0,
+            switch: 0,
+            notify_clear: false,
             canvas: Canvas::new(w, h),
             background,
             lower: alloc::vec![0;(w*h) as usize],
@@ -394,7 +401,68 @@ impl Desktop {
         self.menu = false;
         self.memory = false;
     }
+    /// Native sessions own one app and its private workspaces. Offline
+    /// builds retain the original shared desktop.
+    pub fn isolate(&mut self, role: u32, target: u32) {
+        assert!(matches!(role, WEB | SHELL | EDITOR));
+        self.role = role;
+        self.resolver = Some(NATIVE);
+        for ws in &mut self.spaces {
+            ws.order.clear();
+            if role != WEB {
+                let app = if role == SHELL { TERM } else { NOTES };
+                ws.open(app);
+                ws.win[app].r = fit(
+                    rect(DOCK + 28, TOP + 36, self.w - DOCK - 56, self.h - TOP - 72),
+                    self.w,
+                    self.h,
+                );
+            }
+        }
+        self.resume_app(target);
+    }
+    pub fn resume_app(&mut self, target: u32) {
+        self.cancel_input();
+        self.dirty = true;
+        self.lower_valid = false;
+        self.area = None;
+        self.moved = None;
+        self.menu = false;
+        self.memory = false;
+        self.date_open = false;
+        match self.role {
+            WEB if self.browser.is_none() => self.browse(),
+            EDITOR => self.open(if target == FILE_VIEW { FILES } else { NOTES }),
+            SHELL => self.open(TERM),
+            _ => (),
+        }
+    }
+    pub fn take_switch(&mut self) -> u32 {
+        if self.role == WEB && self.browser.is_none() && !self.privacy && self.switch == 0 {
+            self.switch = SHELL;
+        }
+        core::mem::take(&mut self.switch)
+    }
+    pub fn take_clear(&mut self) -> bool {
+        core::mem::take(&mut self.notify_clear)
+    }
+    pub fn clear_local(&mut self) {
+        self.clear_sessions();
+        self.notify_clear = false;
+    }
+    fn route_app(&mut self, i: usize) -> bool {
+        match (self.role, i) {
+            (SHELL, NOTES) => self.switch = EDITOR,
+            (SHELL, FILES) => self.switch = FILE_VIEW,
+            (EDITOR, TERM) => self.switch = SHELL,
+            _ => return false,
+        }
+        true
+    }
     fn open(&mut self, i: usize) {
+        if self.route_app(i) {
+            return;
+        }
         self.spaces[self.space].open(i);
         self.memory = false;
         self.menu = false;
@@ -536,6 +604,10 @@ impl Desktop {
         self.browser = None
     }
     fn browse(&mut self) {
+        if matches!(self.role, SHELL | EDITOR) {
+            self.switch = WEB;
+            return;
+        }
         self.video = None;
         self.tabs.clear();
         self.browser = Some(gxsink::Browser::new(self.resolver));
@@ -555,6 +627,7 @@ impl Desktop {
         self.dirty = true;
     }
     fn clear_sessions(&mut self) {
+        self.notify_clear = self.role != 0;
         self.lower_valid = false;
         self.lower.fill(0);
         for ws in &mut self.spaces {
@@ -617,6 +690,17 @@ impl Desktop {
                 ShiftCtrl(b'k') => self.clear_sessions(),
                 _ => (),
             }
+            return;
+        }
+        if self.role == WEB && matches!(k, Alt(b't' | b'n' | b'f')) {
+            if self.video.is_some() || self.pending_ids() != [0; 4] {
+                self.close_browser()
+            }
+            self.switch = match k {
+                Alt(b'n') => EDITOR,
+                Alt(b'f') => FILE_VIEW,
+                _ => SHELL,
+            };
             return;
         }
         if self.video_key(k) {
@@ -865,6 +949,17 @@ impl Desktop {
             }
             return;
         }
+        if self.role == WEB && !self.privacy && press & 1 != 0 && self.x < DOCK {
+            for (app, to) in [(NOTES, EDITOR), (TERM, SHELL), (FILES, FILE_VIEW)] {
+                if dock(app, self.h).contains(self.x, self.y) {
+                    if self.pending_ids() != [0; 4] {
+                        self.close_browser()
+                    }
+                    self.switch = to;
+                    return;
+                }
+            }
+        }
         if let Some(browser) = self.browser.as_mut() {
             if press & 1 != 0 {
                 if !browser.click(self.w, self.h, self.x, self.y) {
@@ -1003,6 +1098,9 @@ impl Desktop {
             self.menu = false;
             for a in 0..4 {
                 if dock(a, self.h).contains(x, y) {
+                    if self.route_app(a) {
+                        return;
+                    }
                     let s = &mut self.spaces[self.space];
                     if s.active() == Some(a) {
                         s.win[a].hidden = true

@@ -244,7 +244,7 @@ impl Memory {
         input: &[u8],
     ) -> Result<Space, &'static str> {
         let parser = cfg!(feature = "internet") && slot == 16;
-        let large_worker = cfg!(feature = "internet") && matches!(slot, 17..=19 | 21 | 22);
+        let large_worker = cfg!(feature = "internet") && matches!(slot, 17..=19 | 21..=24);
         let (program, init, size) = if large_worker {
             aether_memory::elf::tls_segments(image).ok_or("invalid service ELF")?
         } else {
@@ -340,7 +340,7 @@ impl Memory {
         #[cfg(feature = "internet")]
         let mut surface = alloc::vec::Vec::new();
         #[cfg(feature = "internet")]
-        if slot == 21 {
+        if matches!(slot, 21 | 23 | 24) {
             use aether_memory::ui;
             for i in 0..ui::HEAP_BYTES as u64 / PAGE {
                 map(ui::HEAP + i * PAGE, rw, &[], 0)?;

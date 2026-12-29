@@ -24,7 +24,7 @@ const PAGES: [(&str, &str, [&str; 3]); 5] = [
         "aether://terminal",
         "Terminal",
         [
-            "Try ls or dir, then cat Build.txt to read a note.",
+            "Press Alt + T for Terminal or Alt + N for Notes.",
             "Use echo hello > /tmp/demo then cat /tmp/demo.",
             "Ctrl + Shift + D splits the terminal. Tab completes commands.",
         ],
@@ -537,7 +537,7 @@ impl Browser {
                     [
                         "Aether loads public text pages without a host browser.",
                         "Press Ctrl + I for connection details. Ctrl + D changes DNS on Start.",
-                        "Apps share desktop data. Use only public test information.",
+                        "Use only public test information. Alt + T or Alt + N switches apps.",
                     ],
                 ),
                 2 if reader::native(provider) => (
