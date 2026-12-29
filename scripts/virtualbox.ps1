@@ -1,4 +1,4 @@
-param([switch]$PrepareOnly,[switch]$Reader,[switch]$Workspace,[switch]$Uefi,[switch]$Internet,[switch]$Portable,[switch]$VirtualSSD,[switch]$CancelLab)
+param([switch]$PrepareOnly,[switch]$Reader,[switch]$Workspace,[switch]$Uefi,[switch]$Internet,[switch]$Portable,[switch]$VirtualSSD,[switch]$CancelLab,[ValidateSet(64,96)][int]$SsdMiB=64)
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 $exe=Join-Path $env:ProgramFiles 'Oracle\VirtualBox\VBoxManage.exe'
@@ -24,7 +24,7 @@ function Invoke-AetherVBox {
 }
 if($VirtualSSD){
     if(!$Portable -or !$Internet -or !$Uefi -or !$PrepareOnly){throw 'SSD test only supports portable EFI exports'}
-    $image=python -I -B -S "$root\tests\virtual_ssd.py"
+    $image=python -I -B -S "$root\tests\virtual_ssd.py" --mib $SsdMiB
     if($LASTEXITCODE -or !(Test-Path -LiteralPath $image -PathType Leaf)){throw 'SSD preflight failed'}
 }
 $bus=if($VirtualSSD){'SATA'}else{'IDE'}
@@ -54,7 +54,7 @@ if (!(Test-Path -LiteralPath $marker)) {
     [IO.File]::Copy($image,$raw,$false)
     if((Get-FileHash $raw).Hash -ne $hash){throw 'Image changed while copying'}
     $file=[IO.File]::OpenWrite($raw)
-    try { if(($VirtualSSD -and $file.Length -ne 64MB) -or (!$VirtualSSD -and $file.Length -gt 16MB)){throw 'Unexpected image size'}; if (!$Uefi) {$file.SetLength(16MB)} } finally {$file.Dispose()}
+    try { if(($VirtualSSD -and $file.Length -ne ($SsdMiB * 1MB)) -or (!$VirtualSSD -and $file.Length -gt 16MB)){throw 'Unexpected image size'}; if (!$Uefi) {$file.SetLength(16MB)} } finally {$file.Dispose()}
     Invoke-AetherVBox convertfromraw $raw $vdi --format VDI
     Invoke-AetherVBox modifyvm $id --memory 4096 --cpus 1 --graphicscontroller vboxvga --vram 32 --nic1 none --mouse ps2 --keyboard ps2 --boot1 disk --boot2 none --boot3 none --boot4 none --ioapic on --uart1 0x3f8 4 --uartmode1 disconnected --clipboard-mode disabled --drag-and-drop disabled --audio-enabled off --audio-in off --audio-out off --vrde off --recording off --clipboard-file-transfers disabled --rtc-use-utc off
     if ($Internet) {

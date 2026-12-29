@@ -1,4 +1,5 @@
 #![no_std]
+mod passive;
 mod policy;
 use core::fmt::Write;
 use serde::Deserialize;
@@ -249,59 +250,7 @@ pub fn render(data: &[u8], host: &str, plain: bool) -> Result<String> {
     if plain {
         text = clean(raw, 3800);
     } else {
-        // Passive text only. Never interpret markup, URLs or resource hints.
-        let mut hidden = None;
-        let mut heading = false;
-        for (n, fragment) in raw.split('<').enumerate() {
-            let content = if n == 0 {
-                fragment
-            } else {
-                let Some((tag, tail)) = fragment.split_once('>') else {
-                    continue;
-                };
-                let tag = tag.split_ascii_whitespace().next().unwrap_or("");
-                if let Some(end) = hidden {
-                    if !tag.eq_ignore_ascii_case(end) {
-                        continue;
-                    }
-                    hidden = None;
-                } else if tag.eq_ignore_ascii_case("script") {
-                    hidden = Some("/script");
-                    continue;
-                } else if tag.eq_ignore_ascii_case("style") {
-                    hidden = Some("/style");
-                    continue;
-                } else if tag.eq_ignore_ascii_case("svg") {
-                    hidden = Some("/svg");
-                    continue;
-                } else if tag.eq_ignore_ascii_case("title") {
-                    heading = true
-                } else if tag.eq_ignore_ascii_case("/title") {
-                    heading = false
-                }
-                tail
-            };
-            if heading {
-                let t = clean(content.trim(), 64);
-                if !t.trim().is_empty() {
-                    title = t
-                }
-                continue;
-            }
-            for word in content.split_ascii_whitespace() {
-                if text.len() >= 3799 {
-                    break;
-                }
-                if !text.is_empty() {
-                    text.push(' ').map_err(|_| "SIZE")?;
-                }
-                let word = clean(word, 3800 - text.len());
-                text.push_str(&word).map_err(|_| "SIZE")?;
-            }
-            if text.len() >= 3799 {
-                break;
-            }
-        }
+        passive::extract(raw, &mut title, &mut text)?;
     }
     if text.trim().is_empty() {
         return Err("EMPTY");

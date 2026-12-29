@@ -1,16 +1,19 @@
-"""Construct a disposable, aligned 64 MiB SATA test disk in target only."""
+"""Construct a disposable, aligned 64 or 96 MiB SATA test disk in target only."""
 from pathlib import Path
 from struct import pack_into
 from zlib import crc32
 import runpy
 import tempfile
+import argparse
 
 validator = runpy.run_path(str(Path(__file__).with_name("uefi_image.py")))
 root, check = validator["ROOT"], validator["check"]
 image = (root/"aether/aether-uefi.img").read_bytes()
 kernel = (root/"x86_64-unknown-none/release/kernel").read_bytes()
 check(image, kernel)
-disk = bytearray(64 * 1024 * 1024)
+parser = argparse.ArgumentParser()
+parser.add_argument("--mib", type=int, choices=(64, 96), default=64)
+disk = bytearray(parser.parse_args().mib * 1024 * 1024)
 last = len(disk)//512 - 1
 disk[:512] = image[:512]
 pack_into("<I", disk, 458, last)

@@ -14,7 +14,9 @@ def require(ok, reason):
 def check(raw, kernel, ssd=False, lab=False):
     require(not (ssd and lab),"conflicting layouts")
     sectors, table=(4096,6) if lab else (8192,12)
-    last, esp = (131071, 2048) if ssd else (sectors+127, 34)
+    if ssd:
+        require(len(raw) in (64*1024**2, 96*1024**2), "unexpected SATA fixture")
+    last, esp = (len(raw)//512-1, 2048) if ssd else (sectors+127, 34)
     require(len(raw) == (last+1) * 512, "unexpected image size")
     require(raw[510:512] == b"\x55\xaa" and raw[450] == 0xee
             and unpack_from("<II", raw, 454) == (1, last), "protective MBR")
@@ -38,7 +40,7 @@ def check(raw, kernel, ssd=False, lab=False):
             and unpack_from("<QQ", entries, 32) == (esp, esp+sectors-1)
             and not any(entries[128:]), "EFI partition")
     # A fresh distribution has no data outside the ESP and GPT. Compare
-    # in chunks so the 64 MiB virtual SSD does not need a second full copy.
+    # in chunks so the virtual SSD does not need a second full copy.
     for lo, hi in ((34, esp), (esp + sectors, last - 32)):
         for i in range(lo, hi, 2048):
             count = min(2048, hi - i) * 512

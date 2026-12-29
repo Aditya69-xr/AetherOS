@@ -9,7 +9,7 @@ use rustls::{
     client::UnbufferedClientConnection, pki_types::UnixTime, time_provider::TimeProvider,
     unbuffered::ConnectionState as State, ClientConfig, RootCertStore,
 };
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 #[global_allocator]
 static ALLOC: linked_list_allocator::LockedHeap = linked_list_allocator::LockedHeap::empty();
@@ -38,13 +38,22 @@ impl Channel {
         unsafe { core::arch::asm!("int 0x80",inout("rax") op=>result,in("rdi") count) }
         result
     }
+    fn clear(&self, len: usize) {
+        // SAFETY: the worker owns this private page between synchronous traps.
+        if len > 4096 {
+            exit(4)
+        }
+        unsafe { core::slice::from_raw_parts_mut(self.0 as *mut u8, len) }.zeroize();
+    }
     fn write(&self, op: usize, bytes: &[u8]) {
         for chunk in bytes.chunks(4096) {
             // SAFETY: mailbox is a separate private writable page.
             unsafe {
                 core::ptr::copy_nonoverlapping(chunk.as_ptr(), self.0 as *mut u8, chunk.len())
             }
-            if self.exchange(op, chunk.len()) != chunk.len() {
+            let written = self.exchange(op, chunk.len());
+            self.clear(chunk.len());
+            if written != chunk.len() {
                 exit(4)
             }
         }
@@ -60,6 +69,7 @@ impl Channel {
         }
         // SAFETY: result fits mailbox and destination. No shared borrow across traps.
         unsafe { core::ptr::copy_nonoverlapping(self.0 as *const u8, buf.as_mut_ptr(), n) }
+        self.clear(n);
         n
     }
 }
@@ -89,6 +99,9 @@ fn run(args: &[u8], io: Channel) -> Result<(), usize> {
         .map_err(|_| 3usize)?
         .with_root_certificates(trust)
         .with_no_client_auth();
+    // Only the HTTP/1.1 parser is present. Never advertise HTTP/2 or early data.
+    config.alpn_protocols = vec![b"http/1.1".to_vec()];
+    config.enable_early_data = false;
     config.resumption = rustls::client::Resumption::disabled();
     let mut conn =
         UnbufferedClientConnection::new(Arc::new(config), host.try_into().map_err(|_| 3usize)?)
@@ -109,6 +122,7 @@ fn run(args: &[u8], io: Channel) -> Result<(), usize> {
             }
             State::TransmitTlsData(tx) => {
                 io.write(10, &output[..queued]);
+                output[..queued].zeroize();
                 tx.done();
                 queued = 0;
             }
@@ -119,6 +133,7 @@ fn run(args: &[u8], io: Channel) -> Result<(), usize> {
                         .encrypt(request.as_bytes(), &mut output)
                         .map_err(|_| 3usize)?;
                     io.write(10, &output[..n]);
+                    output[..n].zeroize();
                     sent = true;
                 }
                 read = true;
@@ -138,6 +153,7 @@ fn run(args: &[u8], io: Channel) -> Result<(), usize> {
         }
         if discard != 0 {
             input.copy_within(discard..used, 0);
+            input[used - discard..used].zeroize();
             used -= discard
         }
         if read {

@@ -211,3 +211,25 @@ fn text_and_video_never_supply_links() {
         }
     }
 }
+
+#[test]
+fn passive_markup_and_entities_are_bounded() {
+    let html = r#"<title>A &amp; B</title><!-- <p>private</p> -->
+        <script>if (1 < 2) { "</scripted>" }</script>
+        <div data-value=">hidden">A<b>BC</b>&nbsp;&#68; &#x45;</div>
+        <style>a>b{color:red}</style><p>&lt;img&gt; &#124; end</p>"#;
+    let output = gx_parser::render(html.as_bytes(), "example.org", false).unwrap();
+    assert_eq!(output.as_str(), "TLSv1.3|A & B|ABC D E <img> end");
+    for incomplete in ["<p title='>", "<!--", "<script>open", "<style></stylex>"] {
+        assert!(gx_parser::render(incomplete.as_bytes(), "example.org", false).is_err());
+    }
+    for n in 0..html.len() {
+        if let Ok(page) = gx_parser::render(&html.as_bytes()[..n], "example.org", false) {
+            assert!(!page.contains("hidden") && !page.contains("private"));
+            assert_eq!(page.matches('|').count(), 2);
+        }
+    }
+    let body = "&#x41;".repeat(5000);
+    let page = gx_parser::render(body.as_bytes(), "example.org", false).unwrap();
+    assert_eq!(page.split('|').next_back().unwrap().len(), 3800);
+}

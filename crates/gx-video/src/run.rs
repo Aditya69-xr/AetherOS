@@ -1,4 +1,6 @@
-use crate::codec::{ivf::IvfReader, Decoder};
+use crate::codec::Decoder;
+#[path = "webm.rs"]
+mod webm;
 
 fn rgb(y: u8, u: u8, v: u8) -> u32 {
     // Limited-range BT.601, with fixed-point coefficients.
@@ -10,21 +12,11 @@ fn rgb(y: u8, u: u8, v: u8) -> u32 {
 }
 
 pub fn play(mut send: impl FnMut(&[u32])) {
-    let reader = IvfReader::new(include_bytes!("../dusk.ivf")).unwrap();
-    let h = reader.header();
-    assert_eq!(h.fourcc, *b"VP80");
-    assert_eq!(
-        (h.width, h.height, h.timebase, h.frame_count),
-        (320, 180, (1, 20), 160)
-    );
     let mut decoder = Decoder::new();
     decoder.set_max_pixels(320 * 180);
     let mut pixels = [0u32; 1024];
-    let mut count = 0;
-    for packet in reader {
-        let packet = packet.unwrap();
-        assert!(count < 160 && packet.timestamp == count);
-        let frame = decoder.decode(packet.data).unwrap().unwrap();
+    webm::frames(include_bytes!("../dusk.webm"), |packet| {
+        let frame = decoder.decode(packet).unwrap().unwrap();
         assert_eq!((frame.width, frame.height), (320, 180));
         let mut used = 0;
         for y in 0..180 {
@@ -41,7 +33,6 @@ pub fn play(mut send: impl FnMut(&[u32])) {
         if used > 0 {
             send(&pixels[..used]);
         }
-        count += 1;
-    }
-    assert_eq!(count, 160);
+    })
+    .expect("invalid embedded WebM");
 }

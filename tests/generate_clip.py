@@ -39,3 +39,8 @@ for frame in range(160):
 encoder.stdin.close()
 if encoder.wait():
     raise RuntimeError("encoding failed")
+
+# Remux the original VP8 packets without transcoding.
+subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-loglevel", "error", "-y",
+                "-i", str(output), "-map", "0:v:0", "-c:v", "copy", "-an", "-bitexact",
+                "-f", "webm", str(output.with_suffix(".webm"))], check=True)

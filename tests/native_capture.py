@@ -64,6 +64,7 @@ def verify_hello(hello, name):
         assert kind not in extensions, "duplicate TLS extension"
         extensions[kind] = take(number(2))
     assert extensions.get(0) == struct.pack(">HBH", len(name)+3, 0, len(name)) + name
+    assert extensions.get(16) == b"\x00\x09\x08http/1.1", "unexpected ALPN offer"
     assert extensions.get(43) == b"\x02\x03\x04", "TLS 1.3 only"
     assert not {41, 42}.intersection(extensions), "PSK or early data offered"
     # The pinned client sends one fresh share per connection. This checks
@@ -82,6 +83,41 @@ def check_fresh(hello, name, randoms, shares):
     assert share not in shares, "reused TLS key share"
     randoms.add(random)
     shares.add(share)
+    return random
+
+
+def check_records(payload, name, randoms, shares, held=False, expired=False):
+    """Validate guest record framing, including this client's HelloRetryRequest path."""
+    pos = hellos = encrypted = 0
+    compatibility = False
+    while pos < len(payload):
+        assert len(payload)-pos >= 5, "partial TLS record header"
+        kind, version, size = struct.unpack_from(">BHH", payload, pos)
+        assert version == 0x303 or (pos == 0 and version == 0x301)
+        assert 0 < size <= (16640 if kind == 23 else 16384)
+        end = pos+5+size
+        assert end <= len(payload), "partial TLS record"
+        data = payload[pos+5:end]
+        if pos == 0:
+            assert kind == 22
+            initial = check_fresh(data, name, randoms, shares)
+            hellos = 1
+        elif held:
+            raise AssertionError("record on revoked flow")
+        elif kind == 20:
+            assert not compatibility and not encrypted and data == bytes([1])
+            compatibility = True
+        elif kind == 22:
+            assert hellos == 1 and not encrypted
+            retry, share = verify_hello(data, name)
+            assert retry == initial and share not in shares, "unexpected retry"
+            shares.add(share)
+            hellos += 1
+        else:
+            assert kind == 23 and size >= 17 and not expired
+            encrypted += 1
+        pos = end
+    assert hellos and (held or expired or encrypted >= 2)
 
 
 def verify(raw, expired=False, google=False, cancel=False):
@@ -137,14 +173,7 @@ def verify(raw, expired=False, google=False, cancel=False):
     if cancel: assert len(held)==3
     randoms, shares = set(), set()
     for index,(name, payload) in enumerate(zip(expected, connections.values())):
-        assert payload[:3] in (b"\x16\x03\x01", b"\x16\x03\x03")
-        size = int.from_bytes(payload[3:5], "big")
-        assert 0 < size <= 16384 and len(payload) >= 5+size
-        if cancel and index<3:
-            # The only payload permitted on a revoked flow is its ClientHello.
-            assert len(payload)==5+size
-        hello = payload[5:5+size]
-        check_fresh(hello, name, randoms, shares)
+        check_records(payload, name, randoms, shares, cancel and index < 3, expired)
         assert all(value not in payload for value in (b"GET ", b"/dns-query?", b"jNQXAC9IVRw"))
     print("PASS", frames, "VM frames,", len(connections), "expected TLS flows, no other connections")
 

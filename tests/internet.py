@@ -1,12 +1,15 @@
 """Two live guest navigations. No Windows networking helper or COM2."""
 import os
 import sys
-if set(sys.argv[1:]).difference(('--uefi', '--expired', '--google', '--cancel')):
+if set(sys.argv[1:]).difference(('--uefi', '--expired', '--google', '--cancel', '--switches')):
     raise SystemExit("Unknown internet test option")
 uefi="--uefi" in sys.argv
 expired="--expired" in sys.argv
 google="--google" in sys.argv
 cancel="--cancel" in sys.argv
+switches="--switches" in sys.argv
+if switches and (not uefi or cancel or expired):
+    raise ValueError("Use --uefi --switches with the normal UEFI image")
 if cancel and (not uefi or google or expired):
     raise ValueError("Use --uefi --cancel with the dedicated lab image")
 import hashlib
@@ -173,6 +176,22 @@ try:
                 activate("31",25)
                 control("screenshotpng",out/"survived.png")
                 deny(25,2)
+            if switches:
+                # Time the whole VBoxManage round trip, not a guest frame.
+                samples=[]
+                for _ in range(10):
+                    for scan,pid in (("22",22),("31",25),("14",24)):
+                        token=f"APP_ACTIVE {pid}".encode()
+                        before=log.read_bytes().count(token)
+                        start=time.monotonic()
+                        manage("controlvm","keyboardputscancode","38",scan,format(int(scan,16)+128,"02x"),"b8")
+                        while log.read_bytes().count(token)==before:
+                            if time.monotonic()-start>15:
+                                raise RuntimeError("stalled app switch")
+                            time.sleep(.01)
+                        samples.append(round(1000*(time.monotonic()-start)))
+                samples.sort()
+                print("PASS 30 foreground switches, host round trip ms p50",samples[14],"p95",samples[28],"max",samples[-1],flush=True)
             print("PASS foreground process switching",flush=True)
         if cancel:
             # A test-only F12 faults the user desktop during a live VP8 session.
@@ -217,6 +236,11 @@ try:
             if (events.count(b"UI_RING3_OK")!=initial+2 or events.count(b"UI_REAP_OK")!=(4 if cancel else 0)
                     or events.count(b"NATIVE_HTTPS_OK")!=2):
                 raise RuntimeError("unexpected restart or navigation")
+            if switches:
+                heaps=[line for line in events.splitlines() if line.startswith(b"UI_RING3_OK heap=")]
+                if len(heaps)!=3 or len(set(heaps))!=1:
+                    raise RuntimeError("kernel heap baseline changed after reset")
+                print("PASS stable kernel heap at three desktop starts",flush=True)
             control("screenshotpng",out/"reset.png")
             print("PASS cancelled reset and two confirmed fresh desktops",flush=True)
 finally:

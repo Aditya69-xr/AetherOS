@@ -154,7 +154,6 @@ fn ahci(r: &Region, a: &Arena) -> Result<()> {
         }
         Ok(())
     };
-    #[cfg(not(feature = "internet"))]
     let sectors = {
         issue(0xec, 0, 1, 0)?;
         // IDENTIFY DEVICE words 83, 100..103 and 106. The driver only
@@ -169,8 +168,6 @@ fn ahci(r: &Region, a: &Arena) -> Result<()> {
         }
         d.get(DATA + 200)
     };
-    #[cfg(feature = "internet")]
-    let sectors = 131072;
     access(a, sectors, |op, lba| {
         let (command, write, transfer) = match op {
             Op::Read => (0x25, 0, 1),
@@ -253,13 +250,13 @@ fn nvme(r: &Region, a: &Arena) -> Result<()> {
     })
 }
 fn access(a: &Arena, sectors: u32, mut command: impl FnMut(Op, u32) -> Result<()>) -> Result<()> {
-    if sectors < LAB_SECTORS
+    if (cfg!(feature = "internet") && sectors < 2048 + 8192 + 33)
+        || sectors < LAB_SECTORS
         || (sectors != LAB_SECTORS && sectors < 2048 + 4096 + 33)
         || (cfg!(feature = "journal-lab") && sectors != LAB_SECTORS)
     {
         return Err("storage capacity");
     }
-    #[cfg(not(feature = "internet"))]
     let _ = writeln!(Serial, "STORAGE_SECTORS {sectors}");
     verify(a, sectors, |lba| command(Op::Read, lba))?;
     #[cfg(feature = "journal-lab")]
@@ -276,7 +273,7 @@ fn valid_tail(t: &[u8]) -> bool {
 }
 fn verify(a: &Arena, sectors: u32, mut submit: impl FnMut(u32) -> Result<()>) -> Result<()> {
     let (last, esp, count) = if cfg!(feature = "internet") {
-        (131071u32, 2048u32, 8192u32)
+        (sectors - 1, 2048u32, 8192u32)
     } else {
         (
             sectors - 1,
