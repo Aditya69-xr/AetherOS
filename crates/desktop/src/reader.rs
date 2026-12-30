@@ -238,8 +238,11 @@ impl Page {
         let w = r.w - 212;
         let clip = c.clip;
         c.clip = clip.intersect(rect(x, y - 5, w, r.h - 110));
-        let script = self.url == "aether://js";
-        let host = if script {
+        let demo = self.url == "aether://dom";
+        let script = demo || self.url == "aether://js";
+        let host = if demo {
+            "DOM playground"
+        } else if script {
             "JavaScript"
         } else if resolver == LAB {
             "Aether network lab"
@@ -269,7 +272,7 @@ impl Page {
                 } else if self.tls.is_empty() {
                     String::from("Connection unavailable")
                 } else {
-                    String::from("HTTPS    /    Text only")
+                    String::from("HTTPS    /    Restricted web view")
                 }
             } else {
                 format!("{status}    /    {resolver} DNS    /    Text only")
@@ -278,7 +281,15 @@ impl Page {
             DIM,
         );
         if details {
-            let lines = if script {
+            let lines = if demo {
+                [
+                    "Local HTML document    /    No HTTPS request",
+                    "The script reads a quantity using getElementById.",
+                    "It updates an output element using querySelector.",
+                    "Ctrl + L    dom 9    Enter to change the quantity",
+                    "Ctrl + I to return",
+                ]
+            } else if script {
                 [
                     "Micro QuickJS    /    One fresh context per command",
                     "Ctrl + L    js 6*7    Enter",
@@ -303,7 +314,7 @@ impl Page {
                         "DNS over HTTPS via Cloudflare"
                     },
                     "TLS 1.3 with certificate and hostname checks",
-                    "16 KiB body limit. No page scripts or remote video.",
+                    "16 KiB limit. One restricted script on compatible pages.",
                     "Ctrl + I to return",
                 ]
             } else {
@@ -349,7 +360,9 @@ impl Page {
         c.text(
             x,
             r.y + r.h - 29,
-            &if script {
+            &if demo {
+                String::from("Ctrl + L    dom 1 to dom 9    /    Ctrl + I    How it works")
+            } else if script {
                 String::from("Ctrl + L    js 6*7    Enter     /     Ctrl + I    Details")
             } else if resolver == LAB {
                 String::from(

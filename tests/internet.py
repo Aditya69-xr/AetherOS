@@ -85,7 +85,7 @@ try:
         control("keyboardputscancode","01","81")
         if trace.stat().st_size>44: raise RuntimeError("unexpected local playback traffic")
         print("PASS guest VP8 playback without network traffic",flush=True)
-        for expression, filename in [("js 6*7","script"), ("js while(true){}","limit"), ("js 123+333","again")]:
+        for expression, filename in [("js 6*7","script"), ("js while(true){}","limit"), ("js 123+333","again"), ("dom 9","dom")]:
             control("keyboardputscancode","1d","26","a6","9d")
             control("keyboardputstring",expression)
             control("keyboardputscancode","1c","9c")

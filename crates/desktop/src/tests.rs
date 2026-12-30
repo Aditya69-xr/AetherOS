@@ -884,3 +884,51 @@ fn javascript_is_local_and_checks_worker_output() {
         assert!(page.links.is_empty());
     }
 }
+
+#[test]
+fn dom_command_uses_a_single_digit_and_never_navigates() {
+    use Key::*;
+    let mut d = Desktop::new(1280, 720, Stats::default());
+    d.enable_reader(NATIVE);
+    for (input, expected) in [
+        ("dom 9", ":dom9"),
+        ("dom 99", ""),
+        ("dom 9x", ""),
+        ("dom", ":dom6"),
+    ] {
+        d.key(Ctrl(b'l'));
+        type_ascii(&mut d, input);
+        d.key_with_worker(Enter, |job| {
+            let Job::Script(command, out) = job else {
+                panic!()
+            };
+            assert_eq!(command, expected);
+            if command.is_empty() {
+                return None;
+            }
+            let text = if command == ":dom9" {
+                b"Total 9 63"
+            } else {
+                b"Total 6 42"
+            };
+            out[..text.len()].copy_from_slice(text);
+            Some(text.len() as u64)
+        });
+        assert!(d.take_request().is_none());
+        let page = d.browser.as_ref().unwrap().remote.as_ref().unwrap();
+        assert_eq!(page.url, "aether://dom");
+        assert!(page.tls.is_empty() && page.links.is_empty());
+        if expected.is_empty() {
+            assert!(page.text.starts_with("Enter dom"));
+        } else {
+            assert_eq!(
+                page.text,
+                if expected == ":dom9" {
+                    "9 x 7 = 63"
+                } else {
+                    "6 x 7 = 42"
+                }
+            );
+        }
+    }
+}

@@ -10,6 +10,24 @@ pub(super) fn evaluate(
     source: &str,
     output: &mut [u8; 4096],
 ) -> Option<usize> {
+    if let [b':', b'd', b'o', b'm', digit @ b'1'..=b'9'] = source.as_bytes() {
+        // Only a single digit can change, preserving Content-Length and CSP.
+        let mut frame = alloc::vec::Vec::from(&b"\x02\x0bexample.org"[..]);
+        frame.extend_from_slice(include_bytes!(
+            "../../../../../crates/gx-parser/tests/dom.http"
+        ));
+        let i = frame.windows(3).position(|w| w == b">6<")?;
+        frame[i + 1] = *digit;
+        let n = super::parse_web(memory, offset, selectors, &frame, output)?;
+        let label = b"TLSv1.3|Website JavaScript|";
+        let text = output[..n].strip_prefix(label)?;
+        let size = text.len();
+        if !(1..=192).contains(&size) || text.contains(&b'|') {
+            return None;
+        }
+        output.copy_within(label.len()..n, 0);
+        return Some(size);
+    }
     run(memory, offset, selectors, source, output, false)
 }
 

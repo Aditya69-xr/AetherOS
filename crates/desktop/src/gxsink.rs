@@ -166,25 +166,58 @@ impl Browser {
     }
     pub(super) fn script_pending(&self) -> bool {
         self.resolver.is_some_and(reader::native)
-            && self.edit.as_ref().is_some_and(|s| s.starts_with("js "))
+            && self.edit.as_ref().is_some_and(|s| {
+                s.starts_with("js ") || s.as_str() == "dom" || s.starts_with("dom ")
+            })
     }
     pub(super) fn run_script(&mut self, worker: impl FnOnce(Job<'_>) -> Option<u64>) {
         let source = self.edit.take().unwrap();
         let mut reply = Zeroizing::new([0u8; 192]);
-        let output = worker(Job::Script(&source[3..], &mut reply))
+        let demo = !source.starts_with("js ");
+        let mut record = *b":dom6";
+        let command = match source.as_bytes() {
+            b"dom" => ":dom6",
+            [b'd', b'o', b'm', b' ', n @ b'1'..=b'9'] => {
+                record[4] = *n;
+                core::str::from_utf8(&record).unwrap_or_default()
+            }
+            _ if demo => "",
+            _ => &source[3..],
+        };
+        let output = worker(Job::Script(command, &mut reply))
             .and_then(|n| reply.get(..usize::try_from(n).ok()?))
             .filter(|s| s.iter().all(|b| (32..=126).contains(b)))
             .and_then(|s| core::str::from_utf8(s).ok());
+        let rendered;
         let text = match output {
+            Some(value) if demo => {
+                let pair = value.strip_prefix("Total ").and_then(|s| s.split_once(' '));
+                if let Some((qty, sum)) = pair.filter(|(q, s)| {
+                    q.as_bytes() == &record[4..]
+                        && (1..=2).contains(&s.len())
+                        && s.bytes().all(|c| c.is_ascii_digit())
+                }) {
+                    rendered = format!("{qty} x 7 = {sum}");
+                    &rendered
+                } else {
+                    "Unexpected document result."
+                }
+            }
             Some("") => "(empty string)",
             Some(value) => value,
+            None if demo => "Enter dom followed by a number from 1 to 9.",
             None => "Evaluation stopped. Check syntax, time and output limits.",
         };
         self.next = None;
         self.previous = self.remote.take().filter(|p| p.serial.is_none());
         self.remote = Some(reader::Page::new(
-            "aether://js".into(),
-            "JavaScript result".into(),
+            if demo { "aether://dom" } else { "aether://js" }.into(),
+            if demo {
+                "Updated by JavaScript"
+            } else {
+                "JavaScript result"
+            }
+            .into(),
             text.into(),
         ));
         self.reset_bar();
@@ -544,7 +577,11 @@ impl Browser {
                     } else {
                         "Network    No network interface in normal launches"
                     },
-                    "Access     No scripts, storage API, clipboard or device bridge",
+                    if self.resolver.is_some_and(reader::native) {
+                        "Restricted page scripts. No file, network or clipboard APIs."
+                    } else {
+                        "Access     No scripts, storage API, clipboard or device bridge"
+                    },
                 ],
             )
         } else if let Some(provider) = self.resolver {
@@ -553,7 +590,7 @@ impl Browser {
                     "Browse with Gxsink",
                     [
                         "Ctrl + L    Enter a public HTTPS address or yt VIDEO_ID.",
-                        "Ctrl + M    Play a local demo. YouTube titles only.",
+                        "Type dom 6 to test page scripts. Ctrl + M plays local video.",
                         "Experimental HTTPS. Avoid passwords and sensitive data.",
                     ],
                 ),
@@ -570,7 +607,7 @@ impl Browser {
                     [
                         "Aether handles TCP, encrypted DNS and TLS inside this guest.",
                         "The resolver sees domain names. Sites can see your public IP.",
-                        "No cookies, automatic redirects or Windows browser helper.",
+                        "A matching CSP can enable one isolated script. No cookies.",
                     ],
                 ),
                 0 | 2 if provider == LAB => (

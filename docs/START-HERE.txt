@@ -9,6 +9,8 @@ With no supported network card, the desktop starts offline.
 
 Press Ctrl + L, type example.com and press Enter for an HTTPS text page.
 For a local calculation, press Ctrl + L, type js 6*7 and press Enter.
+Press Ctrl + L, type dom 9 and press Enter for an offline HTML and script
+test. Try a different digit from 1 to 9 to change the quantity.
 Each run starts fresh. Compatible HTTPS pages at any path can run one
 restricted inline script when the document and CSP match. The worker
 can change text. Only visit trusted development pages.

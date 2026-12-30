@@ -137,6 +137,12 @@ const _: () = assert!(core::mem::offset_of!(Context, fx) == 21 * 8);
 #[cfg(feature = "internet")]
 static SCRIPT_FIXTURES: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
+#[cfg(feature = "internet")]
+fn boot_web_worker(pid: u64) -> bool {
+    // One page traverses the parser, JavaScript runtime and document checker.
+    // Only fixed kernel inputs run during this phase.
+    matches!(pid, 14 | 17 | 27) && SCRIPT_FIXTURES.load(Ordering::Relaxed)
+}
 struct Task {
     space: Space,
     context: Context,
@@ -185,7 +191,7 @@ impl Task {
                     22 | 24 | 25 => 200,
                     18..=20 => 50,
                     #[cfg(feature = "internet")]
-                    27 if SCRIPT_FIXTURES.load(Ordering::Relaxed) => 20,
+                    pid if boot_web_worker(pid) => 20,
                     _ => 3,
                 };
                 (self.slices >= limit).then_some(Exit::Budget)
@@ -326,11 +332,7 @@ fn run_worker(
         };
         let mut result = None;
         #[cfg(feature = "internet")]
-        let steps = if pid == 27 && SCRIPT_FIXTURES.load(Ordering::Relaxed) {
-            20
-        } else {
-            8
-        };
+        let steps = if boot_web_worker(pid) { 20 } else { 8 };
         #[cfg(not(feature = "internet"))]
         let steps = 8;
         for _ in 0..steps {
@@ -340,6 +342,11 @@ fn run_worker(
                 _ => (),
             }
             break;
+        }
+        #[cfg(feature = "internet")]
+        if boot_web_worker(pid) && result == Some(Exit::Budget) {
+            use core::fmt::Write;
+            let _ = writeln!(crate::Serial, "BOOT_WEB_BUDGET {pid}");
         }
         #[cfg(feature = "internet")]
         if let (Some(dst), Some(frame), Some(Exit::Code(1..=4097))) =
@@ -530,7 +537,6 @@ pub(super) fn check(
         {
             return Err("DOM integration");
         }
-        SCRIPT_FIXTURES.store(false, Ordering::Relaxed);
         let _ = writeln!(crate::Serial, "DOM_TEXT_OK");
         let good=b"\x02\x0bexample.comHTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\n\r\nOK";
         let expected = b"TLSv1.3|example.com|OK";
@@ -554,6 +560,10 @@ pub(super) fn check(
             .is_some()
         {
             return Err("web process contract");
+        }
+        SCRIPT_FIXTURES.store(false, Ordering::Relaxed);
+        if [14, 17, 27].into_iter().any(boot_web_worker) {
+            return Err("web fixture state");
         }
     }
     init_services(memory, offset, selectors)?;
